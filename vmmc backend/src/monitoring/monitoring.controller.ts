@@ -1,4 +1,4 @@
-import { Controller, Post, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -11,6 +11,12 @@ import { MonitoringService } from './monitoring.service';
 @UseGuards(SupabaseAuthGuard, RolesGuard)
 export class MonitoringController {
   constructor(private readonly monitoringService: MonitoringService) {}
+
+  @Get('status')
+  @Roles('ADMIN')
+  getStatus() {
+    return this.monitoringService.getStatus();
+  }
 
   /** Manual trigger for the demo — the same logic the daily cron runs. ADMIN only. */
   @Post('run-scan')

@@ -22,8 +22,14 @@
   [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
 
 ## Description
+VMMC TB DOTS backend: NestJS REST API for compliance surveillance, immunizations, PEP follow-ups, pre-employment records, uploads, notifications, dashboards, reports, and Supabase-backed auth.
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+## User workflow
+
+- Staff upload APE, sputum smear, or pre-employment documents.
+- TB DOTS/admin users review documents and apply digital signatures.
+- The monitoring engine evaluates APE deadlines, PEP follow-ups, and immunization doses.
+- Unit heads and administrators see role-scoped registry/report data.
 
 ## Project setup
 

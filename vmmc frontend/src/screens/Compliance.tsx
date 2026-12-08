@@ -7,13 +7,14 @@ import { fadeRise } from '@/lib/motion'
 import { getPreciseRole, type PreciseRole } from '@/lib/auth'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { SkeletonListRow, SkeletonStaffCard } from '@/components/Skeleton'
+import { complianceStatusLabel } from '@/lib/compliance-status'
 
 type Status = 'Cleared' | 'Infiltrate (L)' | 'Not Detected' | 'Detected' | '—'
 
 interface StaffMember {
   name: string; dept: string; id: string; role: string
   xray: Status; genexpert: Status; exam: string; strip: 'red' | 'green'
-  slaStatus: 'COMPLIANT' | 'PENDING' | 'NON_COMPLIANT' | 'OVERDUE'
+  slaStatus: 'COMPLIANT' | 'PENDING' | 'NON_COMPLIANT' | 'OVERDUE' | 'ON_LEAVE'
 }
 
 /** Backend shape from GET /compliance/tracker, /compliance/employees/:id/dossier, /me/compliance-summary. */
@@ -22,12 +23,21 @@ interface TrackerEntry {
   fullName: string
   jobTitle: string | null
   department: { id: string; name: string; code: string }
-  status: 'COMPLIANT' | 'PENDING' | 'NON_COMPLIANT' | 'OVERDUE'
+  status: 'COMPLIANT' | 'PENDING' | 'NON_COMPLIANT' | 'OVERDUE' | 'ON_LEAVE'
   clinicalStatus: 'COMPLIANT' | 'CRITICAL' | 'PENDING'
   dueDate: string
   cxrResult: 'CLEARED' | 'INFILTRATE' | 'PENDING' | 'NOT_APPLICABLE'
   genexpertResult: 'NOT_DETECTED' | 'DETECTED' | 'PENDING' | 'NOT_APPLICABLE'
   examDate: string | null
+}
+
+interface ScanStatus {
+  ranAt: string
+  status: 'SUCCESS' | 'FAILED'
+  trigger: 'SCHEDULED' | 'MANUAL'
+  recordsProcessed: number
+  eventsEmitted: Record<string, number>
+  error?: string
 }
 
 function formatExamDate(examDate: string | null) {
@@ -68,7 +78,7 @@ function toStaffMember(entry: TrackerEntry): StaffMember {
  * those are the "nothing to flag" states. */
 function SlaStatusBadge({ status }: { status: StaffMember['slaStatus'] }) {
   if (status !== 'OVERDUE' && status !== 'NON_COMPLIANT') return null
-  const label = status === 'OVERDUE' ? 'Overdue' : 'Non-Compliant'
+  const label = complianceStatusLabel(status)
   return (
     <span style={{ background: '#f1f5f9', color: '#4a5568', border: '1px solid #cbd5e0', borderRadius: 999, padding: '3px 10px', fontSize: 9, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
       {label}
@@ -248,17 +258,25 @@ function toMobileChipLabel(name: string): string {
   return MOBILE_CHIP_LABEL_OVERRIDES[name] ?? name
 }
 
-type AdminStatus = 'Compliant' | 'Critical' | 'Pending' | 'Non-Compliant'
+type AdminStatus = 'Cleared' | 'Under Clinical Review' | 'Due Soon' | 'Pending Review' | 'Overdue' | 'On Leave'
 
 interface AdminStaffEntry {
   name: string; dept: string; id: string; status: AdminStatus
 }
 
 function toAdminStatus(entry: TrackerEntry): AdminStatus {
-  if (entry.clinicalStatus === 'CRITICAL') return 'Critical'
-  if (entry.status === 'COMPLIANT') return 'Compliant'
-  if (entry.status === 'OVERDUE' || entry.status === 'NON_COMPLIANT') return 'Non-Compliant'
-  return 'Pending'
+  if (entry.status === 'ON_LEAVE') return 'On Leave'
+  if (entry.clinicalStatus === 'CRITICAL') return 'Under Clinical Review'
+  if (entry.status === 'COMPLIANT') return 'Cleared'
+  if (entry.status === 'NON_COMPLIANT') {
+    const due = new Date(`${entry.dueDate}T00:00:00+08:00`)
+    const now = new Date()
+    const days = (due.getTime() - now.getTime()) / 86_400_000
+    if (days >= 0 && days <= 14) return 'Due Soon'
+  }
+  if (entry.status === 'OVERDUE') return 'Overdue'
+  if (entry.status === 'NON_COMPLIANT') return 'Pending Review'
+  return 'Pending Review'
 }
 
 function toAdminStaffEntry(entry: TrackerEntry): AdminStaffEntry {
@@ -271,10 +289,12 @@ function toAdminStaffEntry(entry: TrackerEntry): AdminStaffEntry {
 }
 
 const adminStatusStyles: Record<AdminStatus, { bg: string; color: string }> = {
-  Compliant: { bg: '#e6f9ee', color: '#008d46' },
-  Critical: { bg: '#fff5f5', color: '#c53030' },
-  Pending: { bg: '#fffbea', color: '#b7791f' },
-  'Non-Compliant': { bg: '#f1f5f9', color: '#4a5568' },
+  Cleared: { bg: '#e6f9ee', color: '#008d46' },
+  'Under Clinical Review': { bg: '#fff5f5', color: '#c53030' },
+  'Due Soon': { bg: '#fffbea', color: '#b7791f' },
+  'Pending Review': { bg: '#fffbea', color: '#b7791f' },
+  Overdue: { bg: '#f1f5f9', color: '#4a5568' },
+  'On Leave': { bg: '#edf2f7', color: '#718096' },
 }
 
 /** Desktop admin staff row — a direct scale-up of the mobile Staff Directory
@@ -308,10 +328,12 @@ function AdminStaffRow({ staff, index }: { staff: AdminStaffEntry; index: number
 }
 
 const statusGuideRows: { label: string; bg: string; border: string; color: string; desc: string }[] = [
-  { label: 'COMPLIANT', bg: '#e6f9ee', border: '#9ae6b4', color: '#008d46', desc: 'The staff has successfully submitted a negative CXR or GeneXpert result, and it has been officially signed/stamped by the TB Head. Clearance is valid for the current annual cycle.' },
-  { label: 'CRITICAL', bg: '#fff5f5', border: '#feb2b2', color: '#c53030', desc: 'Requires immediate intervention. This means a positive GeneXpert result was uploaded or clinical symptoms were flagged. These personnel are restricted from hospital until further clinical review.' },
-  { label: 'PENDING', bg: '#fffbea', border: '#f6e05e', color: '#b7791f', desc: 'Documents have been uploaded by the staff and are currently sitting in your "Review Queue". They are neither cleared nor flagged until you apply your digital signature or reject them.' },
-  { label: 'NON-COMPLIANT', bg: '#f1f5f9', border: '#cbd5e0', color: '#4a5568', desc: 'Personnel who have not yet uploaded any documents, or whose submission were rejected by the TB Data Head due to errors (blurred images, expired results, etc.).' },
+  { label: 'CLEARED', bg: '#e6f9ee', border: '#9ae6b4', color: '#008d46', desc: 'The staff has successfully submitted a negative CXR or GeneXpert result, and it has been officially signed/stamped by the TB Head. Clearance is valid for the current annual cycle.' },
+  { label: 'UNDER CLINICAL REVIEW', bg: '#fff5f5', border: '#feb2b2', color: '#c53030', desc: 'A positive or otherwise clinically significant result requires further clinical review.' },
+  { label: 'DUE SOON', bg: '#fffbea', border: '#f6e05e', color: '#b7791f', desc: 'The annual compliance deadline is within 14 days, from the first reminder window; the staff has not yet received clearance.' },
+  { label: 'PENDING REVIEW', bg: '#fffbea', border: '#f6e05e', color: '#b7791f', desc: 'Documents have been uploaded and are in the Review Queue, or no approved clearance has been recorded yet.' },
+  { label: 'OVERDUE', bg: '#f1f5f9', border: '#cbd5e0', color: '#4a5568', desc: 'The birth-month deadline passed before approved clearance was recorded.' },
+  { label: 'ON LEAVE', bg: '#edf2f7', border: '#cbd5e0', color: '#718096', desc: 'The employee is on approved leave and is not currently subject to the compliance deadline.' },
 ]
 
 function CustomDropdown({ value, onChange, options }: { value: string, onChange: (v: string) => void, options: string[] }) {
@@ -378,7 +400,7 @@ export default function Compliance() {
   const [departments, setDepartments] = useState<Department[]>([])
 
   useEffect(() => {
-    api.get<Department[]>('/departments').then(setDepartments).catch(() => {})
+    api.get<Department[]>('/departments').then(setDepartments).catch((err) => setErrorMessage(apiErrorMessage(err, 'Could not load departments. Please try again.')))
   }, [])
 
   const depts = [ALL_DEPARTMENTS, ...departments.map(d => d.name)]
@@ -394,10 +416,19 @@ export default function Compliance() {
   const [refreshKey, setRefreshKey] = useState(0)
   const [scanning, setScanning] = useState(false)
   const [scanMessage, setScanMessage] = useState('')
+  const [scanStatus, setScanStatus] = useState<ScanStatus | null>(null)
 
   useEffect(() => {
     setPreciseRole(getPreciseRole())
   }, [])
+
+  useEffect(() => {
+    if (preciseRole !== 'ADMIN') return
+    api
+      .get<ScanStatus | null>('/monitoring/status')
+      .then(setScanStatus)
+      .catch(() => setScanStatus(null))
+  }, [preciseRole, refreshKey])
 
   const handleRunScan = async () => {
     setScanning(true)
@@ -603,6 +634,12 @@ export default function Compliance() {
                 {scanMessage && (
                   <motion.p initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 12, fontWeight: 700, color: '#4a5568', marginTop: -24, marginBottom: 24 }}>
                     {scanMessage}
+                  </motion.p>
+                )}
+                {scanStatus && (
+                  <motion.p initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 12, color: scanStatus.status === 'FAILED' ? '#c53030' : '#4a5568', marginTop: scanMessage ? -16 : -24, marginBottom: 24 }}>
+                    Last {scanStatus.trigger === 'SCHEDULED' ? 'scheduled' : 'manual'} scan: {scanStatus.status === 'SUCCESS' ? 'success' : `failed — ${scanStatus.error ?? 'Unknown error'}`}
+                    {' · '}{new Date(scanStatus.ranAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' })}
                   </motion.p>
                 )}
 
@@ -839,7 +876,7 @@ export default function Compliance() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 {statusGuideRows.map(row => (
                   <div key={row.label} style={{ background: row.bg, border: `1px solid ${row.border}`, borderRadius: 14, padding: 14 }}>
-                    <div style={{ fontSize: 12, fontWeight: 800, color: row.color, letterSpacing: '0.04em', marginBottom: 6 }}>{row.label}</div>
+                    <h2 className="checklist-label" style={{ fontSize: 12, fontWeight: 800, color: row.color, letterSpacing: '0.04em', margin: '0 0 6px' }}>{row.label}</h2>
                     <div style={{ fontSize: 12, color: '#4a5568', lineHeight: 1.5 }}>{row.desc}</div>
                   </div>
                 ))}

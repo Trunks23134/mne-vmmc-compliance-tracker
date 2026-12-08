@@ -2,6 +2,10 @@ import { ApiPropertyOptional, ApiProperty } from '@nestjs/swagger';
 import { IsDateString, IsIn, IsOptional } from 'class-validator';
 
 export class UploadDocumentDto {
+  @ApiPropertyOptional({ enum: ['APE', 'SPUTUM_SMEAR', 'PRE_EMPLOYMENT'] })
+  @IsOptional()
+  @IsIn(['APE', 'SPUTUM_SMEAR', 'PRE_EMPLOYMENT'])
+  docType?: 'APE' | 'SPUTUM_SMEAR' | 'PRE_EMPLOYMENT';
   @ApiProperty({ description: 'Date the exam/test was taken.', example: '2026-06-15' })
   @IsDateString()
   examDate: string;

@@ -1,5 +1,7 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { assertRecordAccess } from '../common/assert-access';
+import { getManilaDateString } from '../common/manila-date';
+import { fetchAllPages } from '../common/supabase-pagination';
 import { EmployeeContext } from '../auth/types/role';
 import { SupabaseService } from '../supabase/supabase.service';
 import { CreateImmunizationDto } from './dto/create-immunization.dto';
@@ -12,6 +14,7 @@ export interface ImmunizationRow {
   administered_date: string;
   next_due_date: string | null;
   quarter: string | null;
+  titer_status?: 'REACTIVE' | 'NON_REACTIVE' | null;
 }
 
 @Injectable()
@@ -26,7 +29,7 @@ export class ImmunizationsService {
 
     const { data, error } = await client
       .from('immunizations')
-      .select('id, employee_id, vaccine_type, dose, administered_date, next_due_date, quarter')
+      .select('id, employee_id, vaccine_type, dose, administered_date, next_due_date, quarter, titer_status')
       .eq('employee_id', employeeId)
       .order('administered_date', { ascending: false });
     if (error) throw error;
@@ -38,6 +41,22 @@ export class ImmunizationsService {
     const { data: employee } = await client.from('employees').select('id').eq('id', employeeId).maybeSingle();
     if (!employee) throw new NotFoundException('Employee not found.');
 
+    const { data: existing } = await client
+      .from('immunizations')
+      .select('id')
+      .eq('employee_id', employeeId)
+      .ilike('vaccine_type', dto.vaccineType)
+      .eq('dose', dto.dose)
+      .limit(1)
+      .maybeSingle();
+    if (existing) {
+      throw new ConflictException(`Dose ${dto.dose} of ${dto.vaccineType} is already recorded for this employee.`);
+    }
+
+    const isNonReactiveHepB = dto.titerStatus === 'NON_REACTIVE'
+      && dto.vaccineType.trim().toLowerCase().includes('hep');
+    const today = getManilaDateString();
+
     const { data, error } = await client
       .from('immunizations')
       .insert({
@@ -45,8 +64,9 @@ export class ImmunizationsService {
         vaccine_type: dto.vaccineType,
         dose: dto.dose,
         administered_date: dto.administeredDate,
-        next_due_date: dto.nextDueDate ?? null,
+        next_due_date: isNonReactiveHepB ? (dto.nextDueDate ?? today) : (dto.nextDueDate ?? null),
         quarter: dto.quarter ?? null,
+        titer_status: dto.titerStatus ?? null,
       })
       .select()
       .single();
@@ -59,12 +79,15 @@ export class ImmunizationsService {
    * Picks the latest dose per employee+vaccine FIRST, then checks overdue-ness on that one row only —
    * otherwise an old overdue dose superseded by an on-time newer one would be wrongly flagged. */
   async findOverdueDoses(): Promise<ImmunizationRow[]> {
-    const { data, error } = await this.supabaseService
-      .getClient()
-      .from('immunizations')
-      .select('id, employee_id, vaccine_type, dose, administered_date, next_due_date, quarter')
-      .order('administered_date', { ascending: false });
-    if (error) throw error;
+    const data = await fetchAllPages<ImmunizationRow>(async (from, to) =>
+      await this.supabaseService
+        .getClient()
+        .from('immunizations')
+        .select('id, employee_id, vaccine_type, dose, administered_date, next_due_date, quarter, titer_status')
+        .order('administered_date', { ascending: false })
+        .range(from, to)
+        .returns<ImmunizationRow[]>(),
+    );
 
     const latestByEmployeeVaccine = new Map<string, ImmunizationRow>();
     for (const row of data ?? []) {
@@ -72,7 +95,7 @@ export class ImmunizationsService {
       if (!latestByEmployeeVaccine.has(key)) latestByEmployeeVaccine.set(key, row);
     }
 
-    const today = new Date().toISOString().slice(0, 10);
-    return Array.from(latestByEmployeeVaccine.values()).filter((row) => row.next_due_date && row.next_due_date < today);
+    const today = getManilaDateString();
+    return Array.from(latestByEmployeeVaccine.values()).filter((row) => row.next_due_date && row.next_due_date <= today);
   }
 }

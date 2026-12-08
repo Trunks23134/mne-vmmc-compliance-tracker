@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { EmployeeContext } from '../auth/types/role';
+import { getManilaYear } from '../common/manila-date';
 import { SupabaseService } from '../supabase/supabase.service';
 import { BiologicalMatrixRow, ClearanceSummaryRow, DelinquencyRow } from './types';
 
@@ -14,7 +15,7 @@ export class ReportsService {
   async getDelinquencyLog(currentUser: EmployeeContext, department?: string): Promise<DelinquencyRow[]> {
     const departmentId = await this.resolveScopedDepartmentId(currentUser, department);
     const client = this.supabaseService.getClient();
-    const cycleYear = new Date().getUTCFullYear();
+    const cycleYear = getManilaYear();
 
     let employeeQuery = client
       .from('employees')
@@ -53,7 +54,7 @@ export class ReportsService {
   async getClearanceSummary(currentUser: EmployeeContext, department?: string): Promise<ClearanceSummaryRow[]> {
     const departmentId = await this.resolveScopedDepartmentId(currentUser, department);
     const client = this.supabaseService.getClient();
-    const cycleYear = new Date().getUTCFullYear();
+    const cycleYear = getManilaYear();
 
     let deptQuery = client.from('departments').select('id, name, code');
     if (departmentId) deptQuery = deptQuery.eq('id', departmentId);

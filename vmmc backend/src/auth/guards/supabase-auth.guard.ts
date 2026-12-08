@@ -1,5 +1,6 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
+import { readAuthSessionClaims } from '../session-claims';
 import { RequestWithEmployee } from '../types/request-with-employee';
 import { EmployeeContext, Role } from '../types/role';
 
@@ -20,6 +21,21 @@ export class SupabaseAuthGuard implements CanActivate {
       error,
     } = await this.supabaseService.getClient().auth.getUser(token);
     if (error || !user) throw new UnauthorizedException('Invalid or expired session.');
+
+    const claims = readAuthSessionClaims(token);
+    if (!claims || claims.expiresAt * 1000 <= Date.now()) {
+      throw new UnauthorizedException('Invalid or expired session.');
+    }
+    const { data: verifiedSession, error: sessionError } = await this.supabaseService
+      .getClient()
+      .from('mfa_verified_sessions')
+      .select('session_id')
+      .eq('session_id', claims.sessionId)
+      .gt('expires_at', new Date().toISOString())
+      .maybeSingle();
+    if (sessionError || !verifiedSession) {
+      throw new UnauthorizedException('Email verification is required. Please sign in again.');
+    }
 
     const { data, error: employeeError } = await this.supabaseService
       .getClient()

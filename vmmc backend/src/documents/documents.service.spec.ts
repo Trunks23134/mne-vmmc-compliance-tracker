@@ -44,7 +44,9 @@ function buildService(chainResults: { data: unknown; error: unknown }[], storage
   const complianceRecordService = {
     getCurrentCycleRecordId: jest.fn().mockResolvedValue('record-1'),
   } as unknown as ComplianceRecordService;
-  const signaturesService = {} as SignaturesService;
+  const signaturesService = {
+    assertOwnedByAdmin: jest.fn().mockResolvedValue(undefined),
+  } as unknown as SignaturesService;
   const eventClassifierService = {} as EventClassifierService;
 
   const service = new DocumentsService(supabaseService, complianceRecordService, signaturesService, eventClassifierService);
@@ -130,5 +132,27 @@ describe('DocumentsService.upload — upload gateway validation', () => {
     const file = { buffer: PDF_BUFFER, size: PDF_BUFFER.length } as Express.Multer.File;
     await expect(service.upload(EMPLOYEE, file, { examDate: '2026-06-15' })).rejects.toThrow(BadRequestException);
     expect(calls).toEqual([]);
+  });
+});
+
+describe('DocumentsService.review — certificate eligibility', () => {
+  it('does not mark an admin-approved document eligible before physician review', async () => {
+    const { service, calls } = buildService([
+      { data: { id: 'doc-1', compliance_record_id: null, review_status: 'PENDING' }, error: null },
+      { data: null, error: null },
+    ]);
+
+    const result = await service.review(
+      { ...EMPLOYEE, role: 'ADMIN' },
+      'doc-1',
+      { action: 'approve', signatureId: 'signature-1' },
+    );
+
+    expect(result).toEqual({
+      message: 'Document approved. Physician clearance is still required before a certificate can be issued.',
+      certificateEligible: false,
+      certificateRule: 'PHYSICIAN_CLEARANCE_REQUIRED',
+    });
+    expect(calls).toEqual(['documents', 'documents']);
   });
 });

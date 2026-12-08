@@ -16,11 +16,15 @@ export default function Login() {
   const [remember, setRemember] = useState(false)
   const [employeeId, setEmployeeId] = useState('')
   const [password, setPassword] = useState('')
+  const [challengeId, setChallengeId] = useState<string | null>(null)
+  const [verificationCode, setVerificationCode] = useState('')
   const [attempted, setAttempted] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [apiError, setApiError] = useState('')
 
-  const missingFields = !employeeId.trim() || !password.trim()
+  const missingFields = challengeId
+    ? !/^\d{6}$/.test(verificationCode)
+    : !employeeId.trim() || !password.trim()
 
   const handleLogin = async () => {
     setAttempted(true)
@@ -29,16 +33,26 @@ export default function Login() {
 
     setSubmitting(true)
     try {
-      const session = await api.post<AuthSession>('/auth/login', {
-        employeeId: employeeId.trim(),
-        password,
-        portal: activeTab,
-      })
-      login(session)
-      router.push('/dashboard')
+      if (challengeId) {
+        const session = await api.post<AuthSession>('/auth/verify-login-otp', {
+          challengeId,
+          code: verificationCode,
+        })
+        login(session)
+        router.push('/dashboard')
+      } else {
+        const challenge = await api.post<{ challengeId: string }>('/auth/login', {
+          employeeId: employeeId.trim(),
+          password,
+          portal: activeTab,
+        })
+        setChallengeId(challenge.challengeId)
+        setVerificationCode('')
+        setAttempted(false)
+      }
     } catch (err) {
       if (err instanceof ApiError) {
-        setApiError(err.message || 'Invalid Employee ID or password.')
+        setApiError(err.message || (challengeId ? 'Invalid or expired verification code.' : 'Invalid Employee ID or password.'))
       } else if (err instanceof ApiConnectionError) {
         setApiError('Connection is slow or unavailable. Please try again.')
       } else {
@@ -93,6 +107,39 @@ export default function Login() {
     </div>
   )
 
+  const verificationCodeField = (
+    <div style={{ marginBottom: 20 }}>
+      <label htmlFor="login-verification-code" style={{ display: 'block', fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#1f3151', marginBottom: 6 }}>Email Verification Code</label>
+      <p style={{ fontSize: 12, color: '#718096', lineHeight: 1.6, margin: '0 0 12px' }}>
+        Enter the 6-digit code sent to the email address on your account. It expires in 10 minutes.
+      </p>
+      <input
+        id="login-verification-code"
+        value={verificationCode}
+        onChange={e => setVerificationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        maxLength={6}
+        placeholder="6-digit code"
+        style={{ width: '100%', padding: '14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 16, letterSpacing: '0.18em', fontFamily: 'Public Sans,sans-serif', outline: 'none', color: '#1f3151', boxSizing: 'border-box' }}
+        onFocus={e => { e.currentTarget.style.borderColor = '#008d46' }}
+        onBlur={e => { e.currentTarget.style.borderColor = '#e2e8f0' }}
+      />
+      <button
+        type="button"
+        onClick={() => {
+          setChallengeId(null)
+          setVerificationCode('')
+          setAttempted(false)
+          setApiError('')
+        }}
+        style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#008d46', fontSize: 10, fontWeight: 700, textDecoration: 'underline', padding: 0, marginTop: 12 }}
+      >
+        Back to sign in
+      </button>
+    </div>
+  )
+
   const rememberRow = (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 32 }}>
       <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 10, fontWeight: 700, color: '#1f3151' }}>
@@ -108,7 +155,9 @@ export default function Login() {
 
   const loginError = attempted && (missingFields || apiError) && (
     <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 11, fontWeight: 700, color: '#c53030', textAlign: 'center', marginBottom: 20, marginTop: -12 }}>
-      {missingFields ? 'Please enter both your Employee ID and Password.' : apiError}
+      {missingFields
+        ? challengeId ? 'Please enter the 6-digit verification code.' : 'Please enter both your Employee ID and Password.'
+        : apiError}
     </motion.p>
   )
 
@@ -122,12 +171,18 @@ export default function Login() {
       style={{ width: '100%', padding: '14px 0', background: 'linear-gradient(to right, #1f3151 0%, #29476b 40%, #0c4f38 75%, #00703f 100%)', color: '#fff', border: 'none', borderRadius: 10, fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 700, cursor: submitting ? 'default' : 'pointer', marginBottom: 28, boxShadow: '0 8px 24px rgba(0,0,0,0.1)', opacity: submitting ? 0.75 : 1 }}
     >
       <AnimatePresence mode="wait">
-        <motion.span key={submitting ? 'submitting' : activeTab} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
-          {submitting ? 'Logging in…' : `Log in as ${activeTab === 'staff' ? 'Staff' : 'Admin'}`}
+        <motion.span key={submitting ? 'submitting' : challengeId ? 'verify' : activeTab} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
+          {submitting
+            ? challengeId ? 'Verifying code…' : 'Sending code…'
+            : challengeId ? 'Verify code' : `Log in as ${activeTab === 'staff' ? 'Staff' : 'Admin'}`}
         </motion.span>
       </AnimatePresence>
     </motion.button>
   )
+
+  const loginFields = challengeId
+    ? verificationCodeField
+    : <>{tabRow}{employeeIdField}{passwordField}{rememberRow}</>
 
   const finePrint = (
     <>
@@ -172,10 +227,7 @@ export default function Login() {
           </motion.div>
 
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1], delay: 0.15 }} style={{ marginTop: 32 }}>
-            {tabRow}
-            {employeeIdField}
-            {passwordField}
-            {rememberRow}
+            {loginFields}
             {loginError}
             {loginButton}
             {finePrint}
@@ -257,10 +309,7 @@ export default function Login() {
                 Input your secure credentials below to enter the active pulmonary compliance registry.
               </p>
 
-              {tabRow}
-              {employeeIdField}
-              {passwordField}
-              {rememberRow}
+              {loginFields}
               {loginError}
               {loginButton}
               {finePrint}

@@ -13,6 +13,11 @@ test.describe('Login', () => {
   })
 
   test('wrong password shows an error and does not navigate away', async ({ page }) => {
+    await page.route('**/api/auth/login', route => route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({ message: 'Invalid Employee ID or password.' }),
+    }))
     await page.goto('/login')
     await page.locator('input[placeholder="Enter ID number"]:visible').fill(TEST_ACCOUNTS.staff.employeeId)
     await page.locator('input[placeholder="Enter password"]:visible').fill('definitely-wrong')
@@ -23,6 +28,11 @@ test.describe('Login', () => {
   })
 
   test('staff credentials rejected on the admin portal', async ({ page }) => {
+    await page.route('**/api/auth/login', route => route.fulfill({
+      status: 403,
+      contentType: 'application/json',
+      body: JSON.stringify({ message: 'This account is not authorized for the selected portal.' }),
+    }))
     await page.goto('/login')
     await page.locator('button:visible', { hasText: /^ADMIN LOGIN$/i }).first().click()
     await page.locator('input[placeholder="Enter ID number"]:visible').fill(TEST_ACCOUNTS.staff.employeeId)

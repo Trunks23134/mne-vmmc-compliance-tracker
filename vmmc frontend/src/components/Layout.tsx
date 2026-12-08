@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import VmmcSeal from './VmmcSeal'
@@ -36,7 +36,7 @@ function timeAgo(iso: string) {
   return `${days}d ago`
 }
 
-function NotificationPanel({ notifications }: { notifications: NotificationItem[] }) {
+function NotificationPanel({ notifications, error }: { notifications: NotificationItem[]; error: string }) {
   return (
     <motion.div
       initial={{ opacity: 0, y: -10, scale: 0.96 }}
@@ -48,6 +48,7 @@ function NotificationPanel({ notifications }: { notifications: NotificationItem[
       <div style={{ fontSize: 11, fontWeight: 800, color: '#a0aec0', letterSpacing: '0.08em', textTransform: 'uppercase', padding: '10px 12px 6px' }}>
         Notifications
       </div>
+      {error && <div role="alert" style={{ padding: '8px 12px', color: '#c53030', fontSize: 12, fontWeight: 700 }}>{error}</div>}
       {notifications.length === 0 ? (
         <div style={{ padding: '20px 12px', fontSize: 13, color: '#a0aec0', textAlign: 'center' }}>No notifications yet.</div>
       ) : (
@@ -107,6 +108,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
   const [notifications, setNotifications] = useState<NotificationItem[]>([])
   const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [unreadCount, setUnreadCount] = useState(0)
+  const unreadCountRef = useRef(0)
+  const [notificationError, setNotificationError] = useState('')
   const [fullName, setFullName] = useState('')
   const [jobTitle, setJobTitle] = useState('')
   const [employeeId, setEmployeeId] = useState('')
@@ -120,7 +124,11 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   }, [pathname])
 
   useEffect(() => {
-    api.get<NotificationItem[]>('/me/notifications').then(setNotifications).catch(() => {})
+    api.get<NotificationItem[]>('/me/notifications').then(items => {
+      setNotifications(items)
+      setUnreadCount(items.length)
+      unreadCountRef.current = items.length
+    }).catch(() => setNotificationError('Could not load notifications.'))
   }, [])
 
   useEffect(() => {
@@ -140,6 +148,17 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const goTo = (path: string) => {
     router.push(path)
     setMobileNavOpen(false)
+  }
+
+  const toggleNotifications = () => {
+    setNotificationsOpen(open => {
+      if (!open && unreadCountRef.current > 0) {
+        unreadCountRef.current = 0
+        setUnreadCount(0)
+        void api.post('/me/notifications/read')
+      }
+      return !open
+    })
   }
 
   const handleLogout = () => {
@@ -170,19 +189,19 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         </div>
         <div style={{ position: 'relative', flexShrink: 0 }} onClick={e => e.stopPropagation()}>
           <button
-            onClick={() => setNotificationsOpen(v => !v)}
+            onClick={toggleNotifications}
             aria-label="Notifications"
             style={{ position: 'relative', background: 'none', border: 'none', cursor: 'pointer', color: '#1f3151', padding: 4, display: 'flex' }}
           >
             <Bell size={20} />
-            {notifications.length > 0 && (
+            {unreadCount > 0 && (
               <span style={{ position: 'absolute', top: 0, right: 0, minWidth: 16, height: 16, borderRadius: 999, background: '#e53e3e', color: '#fff', fontSize: 9, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 3px' }}>
-                {notifications.length > 9 ? '9+' : notifications.length}
+                {unreadCount > 9 ? '9+' : unreadCount}
               </span>
             )}
           </button>
           <AnimatePresence>
-            {notificationsOpen && <NotificationPanel notifications={notifications} />}
+            {notificationsOpen && <NotificationPanel notifications={notifications} error={notificationError} />}
           </AnimatePresence>
         </div>
       </header>
@@ -201,7 +220,13 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           >
             {mobileNavOpen ? <X size={22} /> : <Menu size={22} />}
           </button>
-          <VmmcSeal size={42} />
+          <button
+            onClick={() => goTo('/dashboard')}
+            aria-label="Go to dashboard"
+            style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex' }}
+          >
+            <VmmcSeal size={42} />
+          </button>
           <div className="hidden sm:block" style={{ width: 1, height: 34, background: 'rgba(255,255,255,0.15)' }} />
           <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, lineHeight: 1.1 }}>
@@ -228,19 +253,19 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
           <div style={{ position: 'relative', marginRight: 20 }} onClick={e => e.stopPropagation()}>
             <button
-              onClick={() => setNotificationsOpen(v => !v)}
+              onClick={toggleNotifications}
               aria-label="Notifications"
               style={{ position: 'relative', background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.05)', borderRadius: 999, width: 40, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#fff' }}
             >
               <Bell size={18} />
-              {notifications.length > 0 && (
+              {unreadCount > 0 && (
                 <span style={{ position: 'absolute', top: -2, right: -2, minWidth: 16, height: 16, borderRadius: 999, background: '#e53e3e', color: '#fff', fontSize: 9, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 3px', border: '2px solid #1c2538' }}>
-                  {notifications.length > 9 ? '9+' : notifications.length}
+                  {unreadCount > 9 ? '9+' : unreadCount}
                 </span>
               )}
             </button>
             <AnimatePresence>
-              {notificationsOpen && <NotificationPanel notifications={notifications} />}
+              {notificationsOpen && <NotificationPanel notifications={notifications} error={notificationError} />}
             </AnimatePresence>
           </div>
 
@@ -328,9 +353,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                   )}
                   <button
                     onClick={() => goTo(path)}
+                    className="nav-link"
                     style={{ position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', gap: 14, width: '100%', padding: '14px 20px', background: 'transparent', border: 'none', cursor: 'pointer', color: isActive ? '#fff' : '#a0aec0', fontSize: 13, fontWeight: 700, fontFamily: 'Public Sans, sans-serif', textAlign: 'left', transition: 'color 0.15s' }}
-                    onMouseEnter={e => { if (!isActive) e.currentTarget.style.color = '#fff' }}
-                    onMouseLeave={e => { if (!isActive) e.currentTarget.style.color = '#a0aec0' }}
                   >
                     <Icon size={20} />
                     {label}

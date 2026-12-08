@@ -10,9 +10,9 @@ export function formatBirthDate(isoDate: string) {
 export function calculateAge(isoDate: string) {
   if (!isoDate) return ''
   const birth = new Date(`${isoDate}T00:00:00`)
-  const today = new Date()
-  let age = today.getFullYear() - birth.getFullYear()
-  const hasHadBirthdayThisYear = today.getMonth() > birth.getMonth() || (today.getMonth() === birth.getMonth() && today.getDate() >= birth.getDate())
+  const today = new Date(Date.now() + 8 * 60 * 60 * 1000)
+  let age = getManilaYear() - birth.getUTCFullYear()
+  const hasHadBirthdayThisYear = today.getUTCMonth() > birth.getUTCMonth() || (today.getUTCMonth() === birth.getUTCMonth() && today.getUTCDate() >= birth.getUTCDate())
   if (!hasHadBirthdayThisYear) age -= 1
   return String(age)
 }
@@ -27,6 +27,11 @@ export function formatLogTime(iso: string) {
 export function toCsv(rows: Record<string, unknown>[]): string {
   if (rows.length === 0) return ''
   const headers = Object.keys(rows[0])
-  const escape = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
+  const escape = (v: unknown) => {
+    const value = String(v ?? '')
+    const safeValue = /^[\s]*[=+\-@\t\r]/.test(value) ? `'${value}` : value
+    return `"${safeValue.replace(/"/g, '""')}"`
+  }
   return [headers.join(','), ...rows.map(row => headers.map(h => escape(row[h])).join(','))].join('\n')
 }
+import { getManilaYear } from './manila-date'

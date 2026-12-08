@@ -1,9 +1,11 @@
-import { randomInt } from 'crypto';
+import { randomBytes, randomInt } from 'crypto';
 import {
   BadRequestException,
   ForbiddenException,
+  InternalServerErrorException,
   Injectable,
   Logger,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -13,11 +15,24 @@ import { AuditService } from '../audit/audit.service';
 import { describeUserAgent } from '../common/describe-user-agent';
 import { EmailChannel } from '../notifications/channels/email.channel';
 import { SupabaseService } from '../supabase/supabase.service';
+import { readAuthSessionClaims } from './session-claims';
 import { Role } from './types/role';
 
 const OTP_TTL_MINUTES = 10;
+const LOGIN_OTP_MAX_ATTEMPTS = 5;
 const RESET_TOKEN_TTL = '5m';
 const RESET_TOKEN_PURPOSE = 'password_reset';
+
+interface PendingLoginChallenge {
+  employee: EmployeeRow;
+  accessToken: string;
+  sessionId: string;
+  tokenExpiresAt: number;
+  otpHash: string;
+  expiresAt: number;
+  attempts: number;
+  verifying: boolean;
+}
 
 interface EmployeeRow {
   id: string;
@@ -33,12 +48,15 @@ interface EmployeeRow {
 
 const PORTAL_ROLES: Record<'staff' | 'admin', Role[]> = {
   staff: ['STAFF', 'UNIT_HEAD'],
-  admin: ['ADMIN'],
+  admin: ['ADMIN', 'HR'],
 };
 
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
+  private readonly forgotPasswordCooldowns = new Map<string, number>();
+  private readonly pendingLoginChallenges = new Map<string, PendingLoginChallenge>();
+  private readonly FORGOT_PASSWORD_COOLDOWN_MS = 5 * 60 * 1000;
 
   constructor(
     private readonly supabaseService: SupabaseService,
@@ -67,21 +85,113 @@ export class AuthService {
       throw new ForbiddenException('This account is not authorized for the selected portal.');
     }
 
-    await this.auditService.log({
-      actorId: employee.id,
-      action: 'LOGIN',
-      entityType: 'auth',
-      entityId: employee.id,
-      ipAddress: context.ipAddress,
-      userAgent: context.userAgent,
+    const sharedSeedPassword = this.configService.get<string>('SEED_DEMO_PASSWORD');
+    if (password === 'password123' || (sharedSeedPassword && password === sharedSeedPassword)) {
+      throw new ForbiddenException('This shared password is no longer allowed. Use Forgot Password to set a new password.');
+    }
+
+    const sessionClaims = readAuthSessionClaims(data.session.access_token);
+    if (!sessionClaims || sessionClaims.expiresAt * 1000 <= Date.now()) {
+      throw new InternalServerErrorException('Could not complete sign-in. Please try again.');
+    }
+
+    const challengeId = randomBytes(32).toString('hex');
+    const otp = randomInt(0, 1_000_000).toString().padStart(6, '0');
+    const otpHash = await bcrypt.hash(otp, 10);
+    const expiresAt = Date.now() + OTP_TTL_MINUTES * 60_000;
+
+    this.removeExpiredLoginChallenges();
+    this.pendingLoginChallenges.set(challengeId, {
+      employee,
+      accessToken: data.session.access_token,
+      sessionId: sessionClaims.sessionId,
+      tokenExpiresAt: sessionClaims.expiresAt,
+      otpHash,
+      expiresAt,
+      attempts: 0,
+      verifying: false,
     });
-    await this.recordDeviceLogin(employee.id, context.userAgent);
+
+    let delivery: Awaited<ReturnType<EmailChannel['send']>>;
+    try {
+      delivery = await this.emailChannel.send(
+        employee.email,
+        'VMMC TB DOTS — Sign-in verification code',
+        `Your VMMC sign-in verification code is ${otp}. It expires in ${OTP_TTL_MINUTES} minutes. If you did not try to sign in, you can ignore this email.`,
+      );
+    } catch (error) {
+      this.pendingLoginChallenges.delete(challengeId);
+      throw error;
+    }
+
+    const developmentEmailFallback = delivery.status === 'LOGGED';
+    const productionWithoutDelivery = developmentEmailFallback
+      && this.configService.get<string>('NODE_ENV') === 'production';
+    if (delivery.status === 'FAILED' || productionWithoutDelivery) {
+      this.pendingLoginChallenges.delete(challengeId);
+      throw new ServiceUnavailableException('Could not send a verification code. Please try again later.');
+    }
 
     return {
-      accessToken: data.session.access_token,
-      expiresAt: data.session.expires_at,
-      user: this.toPublicUser(employee),
+      requiresEmailVerification: true,
+      challengeId,
+      expiresInSeconds: OTP_TTL_MINUTES * 60,
+      message: 'A verification code has been sent to the email address on your account.',
     };
+  }
+
+  async verifyLoginOtp(
+    challengeId: string,
+    code: string,
+    context: { ipAddress: string | null; userAgent: string | null },
+  ) {
+    this.removeExpiredLoginChallenges();
+    const challenge = this.pendingLoginChallenges.get(challengeId);
+    if (!challenge || challenge.expiresAt <= Date.now() || challenge.tokenExpiresAt * 1000 <= Date.now()) {
+      this.pendingLoginChallenges.delete(challengeId);
+      throw new UnauthorizedException('Invalid or expired verification code.');
+    }
+    if (challenge.verifying) throw new UnauthorizedException('Invalid or expired verification code.');
+
+    challenge.verifying = true;
+    try {
+      const matches = await bcrypt.compare(code, challenge.otpHash);
+      if (!matches) {
+        challenge.attempts += 1;
+        if (challenge.attempts >= LOGIN_OTP_MAX_ATTEMPTS) {
+          this.pendingLoginChallenges.delete(challengeId);
+        }
+        throw new UnauthorizedException('Invalid or expired verification code.');
+      }
+
+      await this.registerMfaVerifiedSession(
+        challenge.employee.id,
+        challenge.sessionId,
+        challenge.tokenExpiresAt,
+      );
+      this.pendingLoginChallenges.delete(challengeId);
+
+      await this.auditService.log({
+        actorId: challenge.employee.id,
+        action: 'LOGIN',
+        entityType: 'auth',
+        entityId: challenge.employee.id,
+        ipAddress: context.ipAddress,
+        userAgent: context.userAgent,
+      });
+      await this.recordDeviceLogin(challenge.employee.id, context.userAgent);
+
+      return {
+        accessToken: challenge.accessToken,
+        expiresAt: challenge.tokenExpiresAt,
+        mfaVerified: true,
+        user: this.toPublicUser(challenge.employee),
+      };
+    } finally {
+      if (this.pendingLoginChallenges.get(challengeId) === challenge) {
+        challenge.verifying = false;
+      }
+    }
   }
 
   async forgotPassword(contact: string) {
@@ -89,6 +199,19 @@ export class AuthService {
 
     // Always return the same generic response — don't reveal whether the contact matched an account.
     if (!employee) return { message: 'If that account exists, a code has been sent.' };
+
+    const cooldownUntil = this.forgotPasswordCooldowns.get(employee.id) ?? 0;
+    if (cooldownUntil > Date.now()) {
+      return { message: 'If that account exists, a code has been sent.' };
+    }
+
+    const now = new Date().toISOString();
+    await this.supabaseService
+      .getClient()
+      .from('password_reset_otps')
+      .delete()
+      .eq('employee_id', employee.id)
+      .or(`consumed_at.not.is.null,expires_at.lt.${now}`);
 
     const otp = randomInt(0, 1_000_000).toString().padStart(6, '0');
     const otpHash = await bcrypt.hash(otp, 10);
@@ -107,6 +230,7 @@ export class AuthService {
       'VMMC TB DOTS — Password reset code',
       `Your password reset code is ${otp}. It expires in ${OTP_TTL_MINUTES} minutes. If you didn't request this, you can ignore this email.`,
     );
+    this.forgotPasswordCooldowns.set(employee.id, Date.now() + this.FORGOT_PASSWORD_COOLDOWN_MS);
 
     return { message: 'If that account exists, a code has been sent.' };
   }
@@ -127,6 +251,11 @@ export class AuthService {
     if (error || !data) throw new BadRequestException('Invalid or expired code.');
 
     if (new Date(data.expires_at).getTime() < Date.now()) {
+      await this.supabaseService
+        .getClient()
+        .from('password_reset_otps')
+        .delete()
+        .eq('id', data.id);
       throw new BadRequestException('Invalid or expired code.');
     }
     const matches = await bcrypt.compare(otp, data.otp_hash);
@@ -137,6 +266,13 @@ export class AuthService {
       .from('password_reset_otps')
       .update({ consumed_at: new Date().toISOString() })
       .eq('id', data.id);
+
+    await this.supabaseService
+      .getClient()
+      .from('password_reset_otps')
+      .delete()
+      .eq('employee_id', employee.id)
+      .or(`consumed_at.not.is.null,expires_at.lt.${new Date().toISOString()}`);
 
     const resetToken = await this.jwtService.signAsync(
       { sub: employee.id, purpose: RESET_TOKEN_PURPOSE },
@@ -181,6 +317,41 @@ export class AuthService {
       // Token may already be expired/invalid — logout is best-effort either way.
     }
     return { message: 'Logged out.' };
+  }
+
+  private removeExpiredLoginChallenges() {
+    const now = Date.now();
+    for (const [challengeId, challenge] of this.pendingLoginChallenges) {
+      if (challenge.expiresAt <= now || challenge.tokenExpiresAt * 1000 <= now) {
+        this.pendingLoginChallenges.delete(challengeId);
+      }
+    }
+  }
+
+  private async registerMfaVerifiedSession(employeeId: string, sessionId: string, expiresAt: number) {
+    const client = this.supabaseService.getClient();
+    const now = new Date().toISOString();
+    const { error: cleanupError } = await client
+      .from('mfa_verified_sessions')
+      .delete()
+      .lt('expires_at', now);
+    if (cleanupError) {
+      this.logger.error(`Could not clean expired MFA sessions: ${cleanupError.message}`);
+      throw new ServiceUnavailableException('Could not complete sign-in. Please try again.');
+    }
+
+    const { error } = await client.from('mfa_verified_sessions').upsert(
+      {
+        session_id: sessionId,
+        employee_id: employeeId,
+        expires_at: new Date(expiresAt * 1000).toISOString(),
+      },
+      { onConflict: 'session_id' },
+    );
+    if (error) {
+      this.logger.error(`Could not register MFA-verified session: ${error.message}`);
+      throw new ServiceUnavailableException('Could not complete sign-in. Please try again.');
+    }
   }
 
   /** Upserts a device row for Profile > Manage Devices, keyed on the browser+OS

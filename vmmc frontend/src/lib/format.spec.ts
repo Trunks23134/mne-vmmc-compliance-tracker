@@ -72,6 +72,11 @@ describe('toCsv', () => {
     expect(csv).toBe('note\n"Says ""hi"", waves"')
   })
 
+  it('neutralizes spreadsheet formulas in downloaded fields', () => {
+    const csv = toCsv([{ value: '=HYPERLINK("https://example.com")' }, { value: '  +SUM(1,2)' }])
+    expect(csv).toBe('value\n"\'=HYPERLINK(""https://example.com"")"\n"\'  +SUM(1,2)"')
+  })
+
   it('renders null/undefined values as empty strings, not "null"/"undefined"', () => {
     const csv = toCsv([{ value: null }, { value: undefined }])
     expect(csv).toBe('value\n""\n""')

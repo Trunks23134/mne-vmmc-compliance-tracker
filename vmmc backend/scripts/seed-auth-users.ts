@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'fs';
 import { resolve } from 'path';
+import { randomBytes } from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 
 function loadEnv() {
@@ -20,10 +21,8 @@ loadEnv();
 
 const url = process.env.SUPABASE_URL;
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const password = process.env.SEED_DEMO_PASSWORD;
-
-if (!url || !serviceRoleKey || !password) {
-  console.error('Missing SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY / SEED_DEMO_PASSWORD in .env');
+if (!url || !serviceRoleKey) {
+  console.error('Missing SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY in .env');
   process.exit(1);
 }
 
@@ -44,9 +43,10 @@ async function main() {
   }
 
   for (const employee of employees) {
+    const temporaryPassword = randomBytes(32).toString('base64url');
     const { data: created, error: createError } = await supabase.auth.admin.createUser({
       email: employee.email,
-      password,
+      password: temporaryPassword,
       email_confirm: true,
       user_metadata: { employee_id: employee.employee_id },
     });
@@ -64,7 +64,17 @@ async function main() {
       continue;
     }
 
+    const { data: linkData, error: linkErrorFromSupabase } = await supabase.auth.admin.generateLink({
+      type: 'recovery',
+      email: employee.email,
+    });
+    if (linkErrorFromSupabase || !linkData?.properties?.action_link) {
+      console.error(`Created auth user but failed to generate set-password link for ${employee.employee_id}`);
+      continue;
+    }
+
     console.log(`Linked ${employee.employee_id} (${employee.email}) -> auth user ${created.user.id}`);
+    console.log(`Set-password link: ${linkData.properties.action_link}`);
   }
 }
 

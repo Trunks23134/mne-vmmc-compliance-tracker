@@ -3,6 +3,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { ComplianceRecordService } from '../compliance/compliance-record.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { EmployeeContext } from '../auth/types/role';
+import { getManilaNow } from '../common/manila-date';
+import { getExamAgeWarning } from '../common/exam-age';
 import { EventClassifierService } from '../monitoring/event-classifier.service';
 import { ComplianceRecordRow } from '../monitoring/types';
 import { SignaturesService } from '../signatures/signatures.service';
@@ -91,7 +93,7 @@ export class DocumentsService {
         storage_path: storagePath,
         file_type: ALLOWED_MIME_TYPES[detectedType],
         file_size_bytes: file.size,
-        doc_type: 'APE',
+        doc_type: dto.docType ?? 'APE',
         cxr_result: dto.cxrResult ?? 'NOT_APPLICABLE',
         genexpert_result: dto.genexpertResult ?? 'NOT_APPLICABLE',
         exam_date: dto.examDate,
@@ -151,6 +153,7 @@ export class DocumentsService {
         cxrResult: row.cxr_result,
         genexpertResult: row.genexpert_result,
         examDate: row.exam_date,
+        examAgeWarning: row.exam_date ? getExamAgeWarning(row.exam_date) : null,
         uploadedAt: row.uploaded_at,
         employee: {
           id: employee?.id,
@@ -189,7 +192,7 @@ export class DocumentsService {
         })
         .eq('id', documentId);
       if (error) throw new BadRequestException(error.message);
-      return { message: 'Document rejected.' };
+      return { message: 'Document rejected.', certificateEligible: false };
     }
 
     // Approve
@@ -220,11 +223,15 @@ export class DocumentsService {
         .maybeSingle<ComplianceRecordRow>();
 
       if (record) {
-        await this.eventClassifierService.classify(record, new Date());
+        await this.eventClassifierService.classify(record, getManilaNow());
       }
     }
 
-    return { message: 'Document approved.' };
+    return {
+      message: 'Document approved. Physician clearance is still required before a certificate can be issued.',
+      certificateEligible: false,
+      certificateRule: 'PHYSICIAN_CLEARANCE_REQUIRED',
+    };
   }
 
   private toResponse(row: {
@@ -248,6 +255,7 @@ export class DocumentsService {
       fileType: row.file_type,
       fileSizeBytes: row.file_size_bytes,
       uploadedAt: row.uploaded_at,
+      examAgeWarning: row.exam_date ? getExamAgeWarning(row.exam_date) : null,
     };
   }
 }

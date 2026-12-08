@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsDateString, IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { IsDateString, IsIn, IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class CreateImmunizationDto {
@@ -27,4 +27,9 @@ export class CreateImmunizationDto {
   @IsOptional()
   @IsString()
   quarter?: string;
+
+  @ApiPropertyOptional({ enum: ['REACTIVE', 'NON_REACTIVE'] })
+  @IsOptional()
+  @IsIn(['REACTIVE', 'NON_REACTIVE'])
+  titerStatus?: 'REACTIVE' | 'NON_REACTIVE';
 }

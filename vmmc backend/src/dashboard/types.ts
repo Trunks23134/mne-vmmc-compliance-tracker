@@ -6,12 +6,12 @@ export interface MonthlyPoint {
 export interface StaffOverview {
   role: 'staff';
   nextDue: { date: string; progressPercent: number; triggerLabel: string } | null;
-  department: { name: string; code: string; complianceRate: number; pendingStaffCount: number };
-  urgentActiveActions: number;
-  registryCompliance: number;
-  reportsVerifiedToday: number;
+  department: { name: string; code: string; complianceRate?: number; pendingStaffCount?: number };
+  urgentActiveActions?: number;
+  registryCompliance?: number;
+  reportsVerifiedToday?: number;
   pendingActions: string;
-  monthlyTrend: MonthlyPoint[];
+  monthlyTrend?: MonthlyPoint[];
 }
 
 export interface AdminOverview {

@@ -67,6 +67,7 @@ export class NotificationDispatcherService {
       .select('id, channel, status, sent_at, created_at, events!inner ( event_type, event_subtype, severity, message )')
       .eq('employee_id', employeeId)
       .eq('channel', 'IN_APP')
+      .neq('status', 'READ')
       .order('created_at', { ascending: false })
       .limit(30);
     if (error) throw error;
@@ -84,6 +85,18 @@ export class NotificationDispatcherService {
         message: event?.message,
       };
     });
+  }
+
+  async markMineRead(employeeId: string) {
+    const { error } = await this.supabaseService
+      .getClient()
+      .from('notifications')
+      .update({ status: 'READ' })
+      .eq('employee_id', employeeId)
+      .eq('channel', 'IN_APP')
+      .neq('status', 'READ');
+    if (error) throw error;
+    return { markedRead: true };
   }
 
   private async dispatchOne(

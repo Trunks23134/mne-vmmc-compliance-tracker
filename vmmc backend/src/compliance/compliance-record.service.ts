@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../supabase/supabase.service';
 import { EmployeeContext } from '../auth/types/role';
+import { getManilaYear } from '../common/manila-date';
 import { computeCycleDates } from './sla-evaluator';
 import { DossierResponse, TrackerEntry } from './types';
 
@@ -53,7 +54,7 @@ export class ComplianceRecordService {
 
   /** Idempotent: creates this cycle's compliance_records row for every active employee under
    * the APE SLA, but never touches status/clinical_status on a row that already exists. */
-  async ensureCurrentCycleRecords(cycleYear = new Date().getUTCFullYear()) {
+  async ensureCurrentCycleRecords(cycleYear = getManilaYear()) {
     if (this.ensuredCycleYears.has(cycleYear)) return;
     const client = this.supabaseService.getClient();
 
@@ -95,7 +96,7 @@ export class ComplianceRecordService {
   }
 
   /** The current cycle's compliance_records row id for an employee — documents link to this. */
-  async getCurrentCycleRecordId(employeeId: string, cycleYear = new Date().getUTCFullYear()): Promise<string | null> {
+  async getCurrentCycleRecordId(employeeId: string, cycleYear = getManilaYear()): Promise<string | null> {
     await this.ensureCurrentCycleRecords(cycleYear);
     const { data } = await this.supabaseService
       .getClient()
@@ -109,7 +110,7 @@ export class ComplianceRecordService {
 
   async getTracker(currentUser: EmployeeContext, search?: string, department?: string): Promise<TrackerEntry[]> {
     await this.ensureCurrentCycleRecords();
-    const cycleYear = new Date().getUTCFullYear();
+    const cycleYear = getManilaYear();
     const client = this.supabaseService.getClient();
 
     let query = client
@@ -145,9 +146,28 @@ export class ComplianceRecordService {
     return (data ?? []).map((row) => this.toTrackerEntry(row, documentsById));
   }
 
+  async updateStatus(currentUser: EmployeeContext, employeeId: string, status: 'ON_LEAVE' | 'PENDING') {
+    if (currentUser.role !== 'ADMIN') throw new ForbiddenException('Only administrators can change leave status.');
+    const recordId = await this.getCurrentCycleRecordId(employeeId);
+    if (!recordId) throw new NotFoundException('Compliance record not found.');
+
+    const patch = status === 'ON_LEAVE'
+      ? { status: 'ON_LEAVE', cleared_at: null }
+      : { status: 'PENDING', cleared_at: null };
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .from('compliance_records')
+      .update(patch)
+      .eq('id', recordId)
+      .select('id, status')
+      .single();
+    if (error) throw error;
+    return data;
+  }
+
   async getDossier(currentUser: EmployeeContext, employeeId: string): Promise<DossierResponse> {
     await this.ensureCurrentCycleRecords();
-    const cycleYear = new Date().getUTCFullYear();
+    const cycleYear = getManilaYear();
     const client = this.supabaseService.getClient();
 
     const { data, error } = await client

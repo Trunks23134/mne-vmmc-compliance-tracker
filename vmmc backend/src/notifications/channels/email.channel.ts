@@ -12,8 +12,8 @@ async function sleep(ms: number) {
 
 /**
  * Sends via SMTP (e.g. a Gmail App Password) when SMTP_USER/SMTP_PASSWORD are
- * configured; otherwise logs what would have been sent so the flow is demoable
- * at zero cost.
+ * configured; otherwise logs only in non-production environments so the flow
+ * remains demoable without exposing email contents in production logs.
  */
 @Injectable()
 export class EmailChannel implements OnModuleInit {
@@ -39,6 +39,10 @@ export class EmailChannel implements OnModuleInit {
 
   async send(to: string, subject: string, message: string): Promise<ChannelResult> {
     if (!this.transporter) {
+      if (this.configService.get<string>('NODE_ENV') === 'production') {
+        this.logger.error('SMTP is not configured; refusing to log email contents in production.');
+        return { status: 'FAILED', providerRef: null, retryCount: 0 };
+      }
       this.logger.log(`[DEV EMAIL] to ${to}: ${subject} — ${message}`);
       return { status: 'LOGGED', providerRef: null, retryCount: 0 };
     }

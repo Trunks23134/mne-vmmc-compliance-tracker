@@ -37,7 +37,7 @@ export class EventClassifierService {
   ) {}
 
   async classify(record: ComplianceRecordRow, today: Date): Promise<EventSubtype[]> {
-    if (record.status === 'COMPLIANT') return [];
+    if (record.status === 'COMPLIANT' || record.status === 'ON_LEAVE') return [];
 
     const client = this.supabaseService.getClient();
     const emitted: EventSubtype[] = [];

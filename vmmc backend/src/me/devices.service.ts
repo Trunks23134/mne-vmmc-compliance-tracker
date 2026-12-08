@@ -63,7 +63,7 @@ export class DevicesService {
     return toPublicDevice(data);
   }
 
-  async remove(currentUser: EmployeeContext, id: string) {
+  async remove(currentUser: EmployeeContext, id: string, accessToken?: string) {
     const client = this.supabaseService.getClient();
     const { data: device } = await client.from('devices').select('id, employee_id').eq('id', id).maybeSingle();
     if (!device) throw new NotFoundException('Device not found.');
@@ -71,6 +71,9 @@ export class DevicesService {
 
     const { error } = await client.from('devices').delete().eq('id', id);
     if (error) throw error;
-    return { message: 'Device removed.' };
+    if (accessToken) {
+      await client.auth.admin.signOut(accessToken, 'global');
+    }
+    return { message: 'Device removed and active sessions revoked.' };
   }
 }

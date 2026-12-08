@@ -6,7 +6,9 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { LoginDto } from './dto/login.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
+import { VerifyLoginOtpDto } from './dto/verify-login-otp.dto';
 import { SupabaseAuthGuard } from './guards/supabase-auth.guard';
+import { Throttle } from '@nestjs/throttler';
 
 @ApiTags('auth')
 @Controller('auth')
@@ -15,6 +17,7 @@ export class AuthController {
 
   @Post('login')
   @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   login(@Body() dto: LoginDto, @Ip() ip: string, @Req() req: Request) {
     return this.authService.login(dto.employeeId, dto.password, dto.portal, {
       ipAddress: ip ?? null,
@@ -22,14 +25,26 @@ export class AuthController {
     });
   }
 
+  @Post('verify-login-otp')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  verifyLoginOtp(@Body() dto: VerifyLoginOtpDto, @Ip() ip: string, @Req() req: Request) {
+    return this.authService.verifyLoginOtp(dto.challengeId, dto.code, {
+      ipAddress: ip ?? null,
+      userAgent: req.headers['user-agent'] ?? null,
+    });
+  }
+
   @Post('forgot-password')
   @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   forgotPassword(@Body() dto: ForgotPasswordDto) {
     return this.authService.forgotPassword(dto.contact);
   }
 
   @Post('verify-otp')
   @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   verifyOtp(@Body() dto: VerifyOtpDto) {
     return this.authService.verifyOtp(dto.contact, dto.otp);
   }

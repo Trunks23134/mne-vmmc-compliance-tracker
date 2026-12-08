@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { EmployeeContext } from '../auth/types/role';
+import { getManilaNow, getManilaStartOfDayIso, getManilaYear } from '../common/manila-date';
 import { SupabaseService } from '../supabase/supabase.service';
 import { AdminOverview, MonthlyPoint, StaffOverview } from './types';
 
@@ -28,39 +29,20 @@ export class DashboardService {
   }
 
   async getTrend(currentUser: EmployeeContext, scope: 'dept' | 'hospital'): Promise<MonthlyPoint[]> {
-    const cycleYear = new Date().getUTCFullYear();
+    const cycleYear = getManilaYear();
     const departmentId = scope === 'dept' ? currentUser.departmentId : undefined;
     return this.computeMonthlyTrend(cycleYear, departmentId);
   }
 
   private async getStaffOverview(currentUser: EmployeeContext): Promise<StaffOverview> {
     const client = this.supabaseService.getClient();
-    const cycleYear = new Date().getUTCFullYear();
+    const cycleYear = getManilaYear();
 
     // Independent of each other — run in parallel rather than paying two round trips in sequence.
     const [{ data: department }, deptRecords] = await Promise.all([
       client.from('departments').select('name, code').eq('id', currentUser.departmentId).maybeSingle(),
       this.fetchRecords(cycleYear, currentUser.departmentId),
     ]);
-
-    const registryCompliance = deptRecords.filter((r) => r.status === 'COMPLIANT').length;
-    const pendingStaffCount = deptRecords.filter((r) => r.status === 'PENDING' || r.status === 'NON_COMPLIANT').length;
-    const urgentActiveActions = deptRecords.filter((r) => r.status === 'OVERDUE' || r.clinical_status === 'CRITICAL').length;
-    const complianceRate = deptRecords.length > 0 ? Math.round((registryCompliance / deptRecords.length) * 100) : 0;
-
-    // Filtering embedded-relation columns directly is fragile (see ComplianceRecordService) —
-    // resolve the department's employee ids first, then filter documents on the plain column.
-    const deptEmployeeIds = deptRecords.map((r) => r.employee_id);
-    const todayStart = new Date();
-    todayStart.setUTCHours(0, 0, 0, 0);
-    const { count: reportsVerifiedToday } = deptEmployeeIds.length
-      ? await client
-          .from('documents')
-          .select('id', { count: 'exact', head: true })
-          .in('employee_id', deptEmployeeIds)
-          .in('review_status', ['APPROVED', 'REJECTED'])
-          .gte('reviewed_at', todayStart.toISOString())
-      : { count: 0 };
 
     const own = deptRecords.find((r) => r.employee_id === currentUser.id) ?? null;
     const nextDue = own
@@ -72,31 +54,51 @@ export class DashboardService {
       : null;
 
     const pendingActions =
-      own?.status === 'COMPLIANT'
-        ? 'No pending actions — clearance is up to date.'
-        : 'Complete Chest X-Ray screening';
+      own?.status === 'ON_LEAVE'
+        ? 'No pending actions — staff member is on leave.'
+        : own?.status === 'COMPLIANT'
+          ? 'No pending actions — clearance is up to date.'
+          : 'Complete Chest X-Ray screening';
 
-    const monthlyTrend = this.buildMonthlyTrend(cycleYear, deptRecords);
-
-    return {
+    const base: StaffOverview = {
       role: 'staff',
       nextDue,
       department: {
         name: department?.name ?? 'Unassigned',
         code: department?.code ?? '',
-        complianceRate,
-        pendingStaffCount,
       },
+      pendingActions,
+    };
+
+    if (currentUser.role !== 'UNIT_HEAD') return base;
+
+    const registryCompliance = deptRecords.filter((r) => r.status === 'COMPLIANT').length;
+    const pendingStaffCount = deptRecords.filter((r) => r.status === 'PENDING' || r.status === 'NON_COMPLIANT').length;
+    const urgentActiveActions = deptRecords.filter((r) => r.status === 'OVERDUE' || r.clinical_status === 'CRITICAL').length;
+    const complianceRate = deptRecords.length > 0 ? Math.round((registryCompliance / deptRecords.length) * 100) : 0;
+    const deptEmployeeIds = deptRecords.map((r) => r.employee_id);
+    const todayStart = getManilaStartOfDayIso();
+    const { count: reportsVerifiedToday } = deptEmployeeIds.length
+      ? await client
+          .from('documents')
+          .select('id', { count: 'exact', head: true })
+          .in('employee_id', deptEmployeeIds)
+          .in('review_status', ['APPROVED', 'REJECTED'])
+          .gte('reviewed_at', todayStart)
+      : { count: 0 };
+
+    return {
+      ...base,
+      department: { ...base.department, complianceRate, pendingStaffCount },
       urgentActiveActions,
       registryCompliance,
       reportsVerifiedToday: reportsVerifiedToday ?? 0,
-      pendingActions,
-      monthlyTrend,
+      monthlyTrend: this.buildMonthlyTrend(cycleYear, deptRecords),
     };
   }
 
   private async getAdminOverview(): Promise<AdminOverview> {
-    const cycleYear = new Date().getUTCFullYear();
+    const cycleYear = getManilaYear();
     const client = this.supabaseService.getClient();
 
     const [records, { count: totalPersonnel }] = await Promise.all([
@@ -134,8 +136,8 @@ export class DashboardService {
   /** Cumulative "% of this cycle's records that are COMPLIANT as of month-end", Jan → current month. */
   private buildMonthlyTrend(cycleYear: number, records: RecordRow[]): MonthlyPoint[] {
     const total = records.length;
-    const now = new Date();
-    const lastMonthIndex = now.getUTCFullYear() === cycleYear ? now.getUTCMonth() : 11;
+    const now = getManilaNow();
+    const lastMonthIndex = getManilaYear(now) === cycleYear ? now.getUTCMonth() : 11;
 
     const points: MonthlyPoint[] = [];
     for (let month = 0; month <= lastMonthIndex; month++) {

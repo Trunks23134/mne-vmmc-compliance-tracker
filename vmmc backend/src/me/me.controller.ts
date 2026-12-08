@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -10,6 +10,8 @@ import { Idempotent } from '../common/decorators/idempotent.decorator';
 import { DocumentsService } from '../documents/documents.service';
 import { NotificationDispatcherService } from '../notifications/notification-dispatcher.service';
 import { UploadSignatureDto } from '../signatures/dto/upload-signature.dto';
+import { ConfirmEmailChangeDto } from './dto/confirm-email-change.dto';
+import { RequestEmailChangeDto } from './dto/request-email-change.dto';
 import { SignaturesService } from '../signatures/signatures.service';
 import { ActivityService } from './activity.service';
 import { CreateDeviceDto } from './dto/create-device.dto';
@@ -48,6 +50,16 @@ export class MeController {
     return this.profileService.updateProfile(employee, dto);
   }
 
+  @Post('profile/email/request')
+  requestEmailChange(@CurrentUser() employee: EmployeeContext, @Body() dto: RequestEmailChangeDto) {
+    return this.profileService.requestEmailChange(employee, dto);
+  }
+
+  @Post('profile/email/confirm')
+  confirmEmailChange(@CurrentUser() employee: EmployeeContext, @Body() dto: ConfirmEmailChangeDto) {
+    return this.profileService.confirmEmailChange(employee, dto.code);
+  }
+
   @Get('compliance-summary')
   getComplianceSummary(@CurrentUser() employee: EmployeeContext) {
     return this.complianceRecordService.getDossier(employee, employee.id);
@@ -61,6 +73,11 @@ export class MeController {
   @Get('notifications')
   getMyNotifications(@CurrentUser() employee: EmployeeContext) {
     return this.notificationDispatcherService.listMine(employee.id);
+  }
+
+  @Post('notifications/read')
+  markMyNotificationsRead(@CurrentUser() employee: EmployeeContext) {
+    return this.notificationDispatcherService.markMineRead(employee.id);
   }
 
   @Get('signature')
@@ -107,6 +124,11 @@ export class MeController {
     return this.profileService.updatePrivacySettings(employee, dto);
   }
 
+  @Get('activity-logs/recent')
+  getRecentActivityLogs(@CurrentUser() employee: EmployeeContext) {
+    return this.activityService.listRecentActivityLogs(employee);
+  }
+
   @Get('activity-logs')
   getActivityLogs(@CurrentUser() employee: EmployeeContext) {
     return this.activityService.listActivityLogs(employee);
@@ -129,7 +151,8 @@ export class MeController {
   }
 
   @Delete('devices/:id')
-  removeDevice(@CurrentUser() employee: EmployeeContext, @Param('id') id: string) {
-    return this.devicesService.remove(employee, id);
+  removeDevice(@CurrentUser() employee: EmployeeContext, @Param('id') id: string, @Headers('authorization') authorization: string) {
+    const accessToken = authorization?.startsWith('Bearer ') ? authorization.slice(7) : undefined;
+    return this.devicesService.remove(employee, id, accessToken);
   }
 }

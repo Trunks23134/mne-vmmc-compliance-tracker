@@ -21,6 +21,17 @@ export class AuditService {
   constructor(private readonly supabaseService: SupabaseService) {}
 
   async log(params: AuditLogParams) {
+    if (params.actorId) {
+      const { data: employee } = await this.supabaseService
+        .getClient()
+        .from('employees')
+        .select('privacy_settings')
+        .eq('id', params.actorId)
+        .maybeSingle();
+      const privacy = (employee?.privacy_settings ?? {}) as Record<string, unknown>;
+      if (privacy.telemetryLogging === false) return;
+    }
+
     const { error } = await this.supabaseService.getClient().from('audit_logs').insert({
       actor_id: params.actorId,
       action: params.action,

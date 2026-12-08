@@ -27,6 +27,8 @@ Capstone VMMC/
 
 They are **fully independent deployable units** connected by exactly one contract: the backend's REST API (documented live at `/api/docs`, and exported statically to `vmmc backend/openapi.json`). The frontend never talks to Supabase directly — no Supabase client, no Supabase keys anywhere in the frontend repo. This matters for the security story (§6): a compromised frontend build can't leak a service-role key, because it never has one.
 
+Every role signs in with a password followed by a mandatory email code. The backend withholds the Supabase access token until verification and checks a server-side MFA session record on every protected API request. The schema prerequisite and challenge-store limitation are documented in `BACKEND_ARCHITECTURE.md`.
+
 ```
  Browser                    vmmc frontend                  vmmc backend                  Supabase
 ┌─────────┐   HTTPS       ┌──────────────┐   fetch()     ┌──────────────┐  supabase-js  ┌──────────┐
@@ -140,7 +142,7 @@ Three roles exist system-wide: `STAFF`, `UNIT_HEAD`, `ADMIN`. The frontend and b
 - **PHI-conscious logging:** the audit interceptor and the global exception filter both deliberately log only metadata (who, what action, what path) — never request/response bodies, which is where exam results and contact info would otherwise leak into logs.
 - **Upload gateway:** magic-byte file-type sniffing (never trusts client-supplied mimetype/extension) + a hard 5MB cap, before anything touches storage.
 - **PIN/password:** bcrypt-hashed PINs, real Supabase Auth-backed passwords (never stored by this app directly).
-- **Data privacy:** per-employee configurable privacy toggles (`employees.privacy_settings`), matching RA 10173 (Philippine Data Privacy Act) / NPC 2022-01 concerns named in the original requirements.
+- **Data privacy:** per-employee preference values are stored in `employees.privacy_settings`; telemetry opt-out is enforced, but encryption and department-sharing preferences are not yet enforced. The current app does not provide end-to-end encryption or per-record sharing consent.
 
 ---
 
@@ -152,7 +154,7 @@ This system was built in **12 phases**, each one a complete vertical slice (back
 |---|---|
 | 0 – Foundations | Both repos scaffolded; typed API client with retry/timeout wired end to end (`GET /health` renders "ok" in the browser) |
 | 1 – Schema | Full Postgres schema + seed data (4 departments, ~20 employees) |
-| 2 – Auth + RBAC | Real login, JWT storage, role-gated routes |
+| 2 – Auth + RBAC | Password + mandatory email-code verification, JWT storage, role-gated routes |
 | 3 – Registry + SLM | Compliance Tracker live with real SLA-cycle dates; STAFF-vs-UNIT_HEAD visibility gating |
 | 3.5 – API contract | Swagger published, idempotency-key convention established |
 | 4 – Upload gateway | Real file uploads, 5MB/type enforcement, idempotent retries |

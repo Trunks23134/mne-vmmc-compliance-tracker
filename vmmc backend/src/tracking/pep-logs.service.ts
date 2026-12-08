@@ -1,5 +1,7 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { assertRecordAccess } from '../common/assert-access';
+import { getManilaDateString } from '../common/manila-date';
+import { fetchAllPages } from '../common/supabase-pagination';
 import { EmployeeContext } from '../auth/types/role';
 import { SupabaseService } from '../supabase/supabase.service';
 import { CreatePepLogDto } from './dto/create-pep-log.dto';
@@ -75,15 +77,17 @@ export class PepLogsService {
 
   /** Overdue = follow-up date has passed and the log hasn't reached a terminal status. */
   async findOverdueFollowUps(): Promise<PepLogRow[]> {
-    const today = new Date().toISOString().slice(0, 10);
-    const { data, error } = await this.supabaseService
-      .getClient()
-      .from('pep_logs')
-      .select('id, employee_id, exposure_date, exposure_type, prophylaxis_status, follow_up_date, notes')
-      .not('follow_up_date', 'is', null)
-      .lt('follow_up_date', today)
-      .not('prophylaxis_status', 'in', `(${TERMINAL_STATUSES.join(',')})`);
-    if (error) throw error;
-    return data ?? [];
+    const today = getManilaDateString();
+    return fetchAllPages<PepLogRow>(async (from, to) =>
+      await this.supabaseService
+        .getClient()
+        .from('pep_logs')
+        .select('id, employee_id, exposure_date, exposure_type, prophylaxis_status, follow_up_date, notes')
+        .not('follow_up_date', 'is', null)
+        .lt('follow_up_date', today)
+        .not('prophylaxis_status', 'in', `(${TERMINAL_STATUSES.join(',')})`)
+        .range(from, to)
+        .returns<PepLogRow[]>(),
+    );
   }
 }

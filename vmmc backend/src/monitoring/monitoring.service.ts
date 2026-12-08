@@ -1,5 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import { getManilaNow, getManilaYear } from '../common/manila-date';
+import { fetchAllPages } from '../common/supabase-pagination';
 import { ComplianceRecordService } from '../compliance/compliance-record.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { ImmunizationsService } from '../tracking/immunizations.service';
@@ -10,6 +12,14 @@ import { ComplianceRecordRow, EventSubtype } from './types';
 @Injectable()
 export class MonitoringService {
   private readonly logger = new Logger(MonitoringService.name);
+  private lastScan: {
+    ranAt: string;
+    status: 'SUCCESS' | 'FAILED';
+    trigger: 'SCHEDULED' | 'MANUAL';
+    recordsProcessed: number;
+    eventsEmitted: Partial<Record<EventSubtype, number>>;
+    error?: string;
+  } | null = null;
 
   constructor(
     private readonly supabaseService: SupabaseService,
@@ -21,22 +31,53 @@ export class MonitoringService {
 
   @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT, { timeZone: 'Asia/Manila' })
   async scheduledScan() {
-    const summary = await this.runScan();
-    this.logger.log(`Scheduled scan: ${JSON.stringify(summary)}`);
+    await this.executeScan('SCHEDULED');
+  }
+
+  getStatus() {
+    return this.lastScan;
   }
 
   async runScan() {
-    await this.complianceRecordService.ensureCurrentCycleRecords();
-    const cycleYear = new Date().getUTCFullYear();
-    const today = new Date();
+    return this.executeScan('MANUAL');
+  }
 
-    const { data: records, error } = await this.supabaseService
-      .getClient()
-      .from('compliance_records')
-      .select('id, employee_id, cycle_year, birthday_date, window_open_date, due_date, status, clinical_status')
-      .eq('cycle_year', cycleYear)
-      .returns<ComplianceRecordRow[]>();
-    if (error) throw error;
+  private async executeScan(trigger: 'SCHEDULED' | 'MANUAL') {
+    const ranAt = new Date().toISOString();
+    try {
+      const summary = await this.performScan();
+      this.lastScan = { ranAt, status: 'SUCCESS', trigger, ...summary };
+      this.logger.log(`${trigger} scan: ${JSON.stringify(summary)}`);
+      return summary;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.lastScan = {
+        ranAt,
+        status: 'FAILED',
+        trigger,
+        recordsProcessed: 0,
+        eventsEmitted: {},
+        error: message,
+      };
+      this.logger.error(`${trigger} scan failed: ${message}`);
+      throw error;
+    }
+  }
+
+  private async performScan() {
+    await this.complianceRecordService.ensureCurrentCycleRecords();
+    const cycleYear = getManilaYear();
+    const today = getManilaNow();
+
+    const records = await fetchAllPages<ComplianceRecordRow>(async (from, to) =>
+      await this.supabaseService
+        .getClient()
+        .from('compliance_records')
+        .select('id, employee_id, cycle_year, birthday_date, window_open_date, due_date, status, clinical_status')
+        .eq('cycle_year', cycleYear)
+        .range(from, to)
+        .returns<ComplianceRecordRow[]>(),
+    );
 
     const eventsEmitted: Partial<Record<EventSubtype, number>> = {};
     let recordsProcessed = 0;

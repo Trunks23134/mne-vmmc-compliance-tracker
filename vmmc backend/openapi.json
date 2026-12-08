@@ -25,6 +25,30 @@
         ]
       }
     },
+    "/api/auth/verify-login-otp": {
+      "post": {
+        "operationId": "AuthController_verifyLoginOtp",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyLoginOtpDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/auth/forgot-password": {
       "post": {
         "operationId": "AuthController_forgotPassword",
@@ -209,6 +233,64 @@
         ]
       }
     },
+    "/api/me/profile/email/request": {
+      "post": {
+        "operationId": "MeController_requestEmailChange",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestEmailChangeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/profile/email/confirm": {
+      "post": {
+        "operationId": "MeController_confirmEmailChange",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmEmailChangeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/me/compliance-summary": {
       "get": {
         "operationId": "MeController_getComplianceSummary",
@@ -253,6 +335,25 @@
         "parameters": [],
         "responses": {
           "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/notifications/read": {
+      "post": {
+        "operationId": "MeController_markMyNotificationsRead",
+        "parameters": [],
+        "responses": {
+          "201": {
             "description": ""
           }
         },
@@ -452,6 +553,25 @@
         ]
       }
     },
+    "/api/me/activity-logs/recent": {
+      "get": {
+        "operationId": "MeController_getRecentActivityLogs",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/me/activity-logs": {
       "get": {
         "operationId": "MeController_getActivityLogs",
@@ -557,6 +677,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "authorization",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -625,6 +753,44 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/compliance/employees/{id}/status": {
+      "patch": {
+        "operationId": "ComplianceController_updateStatus",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateComplianceStatusDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -768,6 +934,25 @@
         ]
       }
     },
+    "/api/monitoring/status": {
+      "get": {
+        "operationId": "MonitoringController_getStatus",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "monitoring"
+        ]
+      }
+    },
     "/api/monitoring/run-scan": {
       "post": {
         "operationId": "MonitoringController_runScan",
@@ -831,291 +1016,6 @@
         ],
         "tags": [
           "escalations"
-        ]
-      }
-    },
-    "/api/escalations/{id}/resolve": {
-      "patch": {
-        "operationId": "EscalationsController_resolve",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "access-token": []
-          }
-        ],
-        "tags": [
-          "escalations"
-        ]
-      }
-    },
-    "/api/pre-employment/{employeeId}": {
-      "get": {
-        "operationId": "PreEmploymentController_get",
-        "parameters": [
-          {
-            "name": "employeeId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "access-token": []
-          }
-        ],
-        "tags": [
-          "pre-employment"
-        ]
-      },
-      "put": {
-        "operationId": "PreEmploymentController_upsert",
-        "parameters": [
-          {
-            "name": "employeeId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "description": "Client-generated key so a retried request never creates a duplicate record.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpsertPreEmploymentDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "access-token": []
-          }
-        ],
-        "tags": [
-          "pre-employment"
-        ]
-      }
-    },
-    "/api/pep-logs/{employeeId}": {
-      "get": {
-        "operationId": "PepLogsController_listForEmployee",
-        "parameters": [
-          {
-            "name": "employeeId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "access-token": []
-          }
-        ],
-        "tags": [
-          "pep-logs"
-        ]
-      },
-      "post": {
-        "operationId": "PepLogsController_create",
-        "parameters": [
-          {
-            "name": "employeeId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "description": "Client-generated key so a retried request never creates a duplicate record.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreatePepLogDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "access-token": []
-          }
-        ],
-        "tags": [
-          "pep-logs"
-        ]
-      }
-    },
-    "/api/pep-logs/{id}": {
-      "patch": {
-        "operationId": "PepLogsController_update",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdatePepLogDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "access-token": []
-          }
-        ],
-        "tags": [
-          "pep-logs"
-        ]
-      }
-    },
-    "/api/immunizations/{employeeId}": {
-      "get": {
-        "operationId": "ImmunizationsController_listForEmployee",
-        "parameters": [
-          {
-            "name": "employeeId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "access-token": []
-          }
-        ],
-        "tags": [
-          "immunizations"
-        ]
-      },
-      "post": {
-        "operationId": "ImmunizationsController_create",
-        "parameters": [
-          {
-            "name": "employeeId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "description": "Client-generated key so a retried request never creates a duplicate record.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateImmunizationDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "access-token": []
-          }
-        ],
-        "tags": [
-          "immunizations"
         ]
       }
     },
@@ -1311,6 +1211,23 @@
           "portal"
         ]
       },
+      "VerifyLoginOtpDto": {
+        "type": "object",
+        "properties": {
+          "challengeId": {
+            "type": "string",
+            "example": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          },
+          "code": {
+            "type": "string",
+            "example": "123456"
+          }
+        },
+        "required": [
+          "challengeId",
+          "code"
+        ]
+      },
       "ForgotPasswordDto": {
         "type": "object",
         "properties": {
@@ -1372,6 +1289,30 @@
             "type": "string"
           }
         }
+      },
+      "RequestEmailChangeDto": {
+        "type": "object",
+        "properties": {
+          "newEmail": {
+            "type": "string",
+            "example": "new.email@vmmc.gov.ph"
+          }
+        },
+        "required": [
+          "newEmail"
+        ]
+      },
+      "ConfirmEmailChangeDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "123456"
+          }
+        },
+        "required": [
+          "code"
+        ]
       },
       "UploadSignatureDto": {
         "type": "object",
@@ -1445,6 +1386,21 @@
           "name"
         ]
       },
+      "UpdateComplianceStatusDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ON_LEAVE",
+              "PENDING"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
       "ReviewDocumentDto": {
         "type": "object",
         "properties": {
@@ -1466,107 +1422,6 @@
         },
         "required": [
           "action"
-        ]
-      },
-      "UpsertPreEmploymentDto": {
-        "type": "object",
-        "properties": {
-          "baselineXrayPath": {
-            "type": "string",
-            "description": "Storage reference for the baseline chest X-ray, if captured."
-          },
-          "screeningResult": {
-            "type": "string",
-            "description": "Free-text baseline screening result."
-          },
-          "fitForDuty": {
-            "type": "boolean",
-            "description": "Whether the employee has been cleared fit for duty."
-          }
-        }
-      },
-      "CreatePepLogDto": {
-        "type": "object",
-        "properties": {
-          "exposureDate": {
-            "type": "string",
-            "example": "2026-07-01"
-          },
-          "exposureType": {
-            "type": "string",
-            "example": "Needlestick injury"
-          },
-          "prophylaxisStatus": {
-            "type": "string",
-            "enum": [
-              "PENDING",
-              "IN_PROGRESS",
-              "COMPLETED",
-              "DECLINED"
-            ],
-            "default": "PENDING"
-          },
-          "followUpDate": {
-            "type": "string",
-            "example": "2026-07-14"
-          },
-          "notes": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "exposureDate",
-          "exposureType"
-        ]
-      },
-      "UpdatePepLogDto": {
-        "type": "object",
-        "properties": {
-          "prophylaxisStatus": {
-            "type": "string",
-            "enum": [
-              "PENDING",
-              "IN_PROGRESS",
-              "COMPLETED",
-              "DECLINED"
-            ]
-          },
-          "followUpDate": {
-            "type": "string"
-          },
-          "notes": {
-            "type": "string"
-          }
-        }
-      },
-      "CreateImmunizationDto": {
-        "type": "object",
-        "properties": {
-          "vaccineType": {
-            "type": "string",
-            "example": "Hepatitis B"
-          },
-          "dose": {
-            "type": "number",
-            "example": 1
-          },
-          "administeredDate": {
-            "type": "string",
-            "example": "2026-07-01"
-          },
-          "nextDueDate": {
-            "type": "string",
-            "description": "When the next dose in this series is due (drives the ~quarterly cadence)."
-          },
-          "quarter": {
-            "type": "string",
-            "example": "Q3"
-          }
-        },
-        "required": [
-          "vaccineType",
-          "dose",
-          "administeredDate"
         ]
       }
     }

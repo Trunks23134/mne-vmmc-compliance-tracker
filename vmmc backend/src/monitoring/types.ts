@@ -18,6 +18,6 @@ export interface ComplianceRecordRow {
   birthday_date: string;
   window_open_date: string;
   due_date: string;
-  status: 'COMPLIANT' | 'PENDING' | 'NON_COMPLIANT' | 'OVERDUE';
+  status: 'COMPLIANT' | 'PENDING' | 'NON_COMPLIANT' | 'OVERDUE' | 'ON_LEAVE';
   clinical_status: 'COMPLIANT' | 'CRITICAL' | 'PENDING';
 }

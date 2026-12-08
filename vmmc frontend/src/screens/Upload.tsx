@@ -6,6 +6,7 @@ import { CloudUpload, FileText, Clock, Camera, File, X, ChevronRight } from 'luc
 import { fadeRise } from '@/lib/motion'
 import { getRole } from '@/lib/auth'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
+import { getExamAgeWarning } from '@/lib/exam-age'
 
 /** Backend shape from POST /documents and GET /me/documents. */
 interface DocumentEntry {
@@ -18,6 +19,7 @@ interface DocumentEntry {
   fileType: string
   fileSizeBytes: number
   uploadedAt: string
+  examAgeWarning: string | null
 }
 
 const ACCEPTED_EXTENSIONS = ['.pdf', '.png', '.jpeg', '.jpg']
@@ -62,9 +64,9 @@ function labelFor(doc: DocumentEntry) {
 }
 
 const reviewBadgeStyles: Record<DocumentEntry['reviewStatus'], { bg: string; color: string; border: string; label: string }> = {
-  PENDING: { bg: '#fffaf0', color: '#dd8b3a', border: '#feebc8', label: 'PENDING' },
-  APPROVED: { bg: '#f0fff4', color: '#38a169', border: '#c6f6d5', label: 'VERIFIED' },
-  REJECTED: { bg: '#fff5f5', color: '#e53e3e', border: '#feb2b2', label: 'REJECTED' },
+  PENDING: { bg: '#fffaf0', color: '#dd8b3a', border: '#feebc8', label: 'PENDING REVIEW' },
+  APPROVED: { bg: '#f0fff4', color: '#38a169', border: '#c6f6d5', label: 'CLEARED' },
+  REJECTED: { bg: '#fff5f5', color: '#e53e3e', border: '#feb2b2', label: 'PENDING REVIEW' },
 }
 
 function shortDate(dateStr: string) {
@@ -82,6 +84,7 @@ interface ReviewQueueEntry {
   cxrResult: DocumentEntry['cxrResult']
   genexpertResult: DocumentEntry['genexpertResult']
   examDate: string | null
+  examAgeWarning: string | null
   uploadedAt: string
   employee: {
     id: string
@@ -129,9 +132,18 @@ export default function Upload() {
   const [submitting, setSubmitting] = useState(false)
   const [retrying, setRetrying] = useState(false)
   const [formError, setFormError] = useState('')
+  const [uploadWarning, setUploadWarning] = useState('')
+  const [preferredCategory, setPreferredCategory] = useState<'cxr' | 'genexpert' | null>(null)
+  const [docType, setDocType] = useState<'APE' | 'SPUTUM_SMEAR' | 'PRE_EMPLOYMENT'>('APE')
+  const examAgeWarning = getExamAgeWarning(examDate)
 
   useEffect(() => {
     setRole(getRole())
+  }, [])
+
+  useEffect(() => {
+    const category = new URLSearchParams(window.location.search).get('category')
+    setPreferredCategory(category === 'cxr' || category === 'genexpert' ? category : null)
   }, [])
 
   useEffect(() => {
@@ -147,7 +159,7 @@ export default function Upload() {
     api
       .get<{ id: string; imageUrl: string | null } | null>('/me/signature')
       .then((data) => { if (!cancelled) setSignatureId(data?.id ?? null) })
-      .catch(() => {})
+      .catch((err) => { if (!cancelled) setQueueError(apiErrorMessage(err, 'Could not load your signature. Set it up in Profile.')) })
     return () => { cancelled = true }
   }, [role])
 
@@ -158,7 +170,7 @@ export default function Upload() {
     api
       .get<DocumentEntry[]>('/me/documents')
       .then((data) => { if (!cancelled) setDocuments(data) })
-      .catch(() => {})
+      .catch((err) => { if (!cancelled) setFormError(apiErrorMessage(err, 'Could not load your submissions. Please try again.')) })
       .finally(() => { if (!cancelled) setDocsLoading(false) })
     return () => { cancelled = true }
   }, [role])
@@ -192,6 +204,7 @@ export default function Upload() {
       const formData = new FormData()
       formData.append('file', pendingFile)
       formData.append('examDate', examDate)
+      formData.append('docType', docType)
       if (cxrResult) formData.append('cxrResult', cxrResult)
       if (genexpertResult) formData.append('genexpertResult', genexpertResult)
 
@@ -200,6 +213,7 @@ export default function Upload() {
         onRetry: () => setRetrying(true),
       })
       setDocuments(prev => [doc, ...prev])
+      setUploadWarning(doc.examAgeWarning ?? '')
       setPendingFile(null)
     } catch (err) {
       setFormError(apiErrorMessage(err, 'Upload failed. Please try again.'))
@@ -289,6 +303,21 @@ export default function Upload() {
               <span style={{ fontSize: 12, color: '#1f3151', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pendingFile.name}</span>
             </div>
 
+            {preferredCategory && (
+              <div style={{ background: '#ebf8ff', border: '1px solid #bee3f8', borderRadius: 10, padding: '10px 12px', marginBottom: 16, fontSize: 12, color: '#2b6cb0', fontWeight: 700 }}>
+                Selected category: {preferredCategory === 'cxr' ? 'Chest X-Ray' : 'GeneXpert'}
+              </div>
+            )}
+
+            <div style={{ marginBottom: 16 }}>
+              <label style={{ display: 'block', fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#1f3151', marginBottom: 6 }}>Document Category</label>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button style={resultToggleButton(docType === 'APE')} onClick={() => setDocType('APE')}>APE</button>
+                <button style={resultToggleButton(docType === 'SPUTUM_SMEAR')} onClick={() => setDocType('SPUTUM_SMEAR')}>Sputum Smear</button>
+                <button style={resultToggleButton(docType === 'PRE_EMPLOYMENT')} onClick={() => setDocType('PRE_EMPLOYMENT')}>Pre-employment</button>
+              </div>
+            </div>
+
             <div style={{ marginBottom: 16 }}>
               <label style={{ display: 'block', fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#1f3151', marginBottom: 6 }}>Exam Date</label>
               <input
@@ -297,6 +326,11 @@ export default function Upload() {
                 onChange={e => setExamDate(e.target.value)}
                 style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, fontFamily: 'Public Sans,sans-serif', outline: 'none', color: '#1f3151', boxSizing: 'border-box' }}
               />
+              {examAgeWarning && (
+                <div style={{ marginTop: 8, borderRadius: 8, background: '#fffbea', border: '1px solid #f6e05e', padding: '8px 10px', color: '#975a16', fontSize: 12, fontWeight: 700 }}>
+                  {examAgeWarning}
+                </div>
+              )}
             </div>
 
             <div style={{ marginBottom: 16 }}>
@@ -320,6 +354,11 @@ export default function Upload() {
             {formError && (
               <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 11, fontWeight: 700, color: '#c53030', marginBottom: 16 }}>
                 {formError}
+              </motion.p>
+            )}
+            {uploadWarning && (
+              <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 11, fontWeight: 700, color: '#975a16', background: '#fffbea', border: '1px solid #f6e05e', borderRadius: 8, padding: '8px 10px', marginBottom: 16 }}>
+                {uploadWarning}
               </motion.p>
             )}
 
@@ -572,6 +611,11 @@ export default function Upload() {
           <h1 style={{ fontFamily: 'Poppins,sans-serif', fontSize: 26, fontWeight: 800, color: '#1f3151', marginBottom: 4 }}>Upload Pulmonary Laboratory Reports</h1>
           <p style={{ fontSize: 14, color: '#718096', marginBottom: 0 }}>Submit chest diagnostic films or GeneXpert assays. Documents will be cryptographically logged and evaluated immediately.</p>
         </motion.div>
+        {uploadWarning && (
+          <div role="alert" style={{ marginBottom: 24, borderRadius: 12, border: '1px solid #f6e05e', background: '#fffbea', color: '#975a16', padding: '12px 14px', fontSize: 12, fontWeight: 700 }}>
+            {uploadWarning}
+          </div>
+        )}
 
         <div className="flex flex-col lg:flex-row gap-6" style={{ alignItems: 'flex-start' }}>
           {/* Dropzone */}
@@ -727,6 +771,11 @@ export default function Upload() {
                     <span style={{ fontSize: 11, color: '#a0aec0', textTransform: 'uppercase' }}>Exam Date</span>
                     <span style={{ fontSize: 11, fontWeight: 800, color: '#1f3151', textTransform: 'uppercase' }}>{selectedQueueItem.examDate ?? '—'}</span>
                   </div>
+                  {selectedQueueItem.examAgeWarning && (
+                    <div style={{ borderRadius: 8, background: '#fffbea', border: '1px solid #f6e05e', padding: '8px 10px', color: '#975a16', fontSize: 11, fontWeight: 700 }}>
+                      {selectedQueueItem.examAgeWarning}
+                    </div>
+                  )}
                 </div>
               </div>
 

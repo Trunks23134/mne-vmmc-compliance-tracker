@@ -1,5 +1,5 @@
 export type UserRole = 'staff' | 'admin'
-export type PreciseRole = 'STAFF' | 'UNIT_HEAD' | 'ADMIN'
+export type PreciseRole = 'STAFF' | 'UNIT_HEAD' | 'ADMIN' | 'HR'
 
 export interface AuthUser {
   id: string
@@ -14,6 +14,7 @@ export interface AuthUser {
 export interface AuthSession {
   accessToken: string
   expiresAt: number
+  mfaVerified: true
   user: AuthUser
 }
 
@@ -25,7 +26,7 @@ function readSession(): AuthSession | null {
   if (!raw) return null
   try {
     const session = JSON.parse(raw) as AuthSession
-    if (session.expiresAt * 1000 < Date.now()) {
+    if (session.mfaVerified !== true || session.expiresAt * 1000 < Date.now()) {
       sessionStorage.removeItem(STORAGE_KEY)
       return null
     }
@@ -78,7 +79,8 @@ export function getInitials(name: string) {
  * the STAFF-vs-UNIT_HEAD distinction within that door is Phase 3's job.
  */
 export function getRole(): UserRole {
-  return getUser()?.role === 'ADMIN' ? 'admin' : 'staff'
+  const preciseRole = getUser()?.role
+  return preciseRole === 'ADMIN' || preciseRole === 'HR' ? 'admin' : 'staff'
 }
 
 /** The real backend-confirmed role, for phases that need the STAFF/UNIT_HEAD distinction. */

@@ -12,13 +12,18 @@ test.describe('POST /api/auth/login', () => {
     expect(await res.json()).toMatchObject({ status: 'ok' })
   })
 
-  test('valid credentials return a real access token', async ({ request }) => {
+  test('valid credentials return a verification challenge without an access token', async ({ request }) => {
     const res = await request.post('/api/auth/login', { data: STAFF })
     expect(res.status()).toBe(200)
 
     const body = await res.json()
-    expect(body.accessToken).toBeTruthy()
-    expect(body.user.employeeId).toBe(STAFF.employeeId)
+    expect(body).toMatchObject({
+      requiresEmailVerification: true,
+      expiresInSeconds: 600,
+    })
+    expect(body.challengeId).toMatch(/^[0-9a-f]{64}$/)
+    expect(body).not.toHaveProperty('accessToken')
+    expect(body).not.toHaveProperty('user')
   })
 
   test('wrong password is rejected with 401', async ({ request }) => {
@@ -38,15 +43,20 @@ test.describe('Protected routes', () => {
     expect(res.status()).toBe(401)
   })
 
-  test('/api/me/profile returns the real logged-in employee with a valid token', async ({ request }) => {
+  test('login verification rejects an unknown challenge', async ({ request }) => {
+    const res = await request.post('/api/auth/verify-login-otp', {
+      data: { challengeId: 'a'.repeat(64), code: '123456' },
+    })
+    expect(res.status()).toBe(401)
+  })
+
+  test('/api/me/profile cannot be accessed with a password-only login challenge', async ({ request }) => {
     const loginRes = await request.post('/api/auth/login', { data: STAFF })
-    const { accessToken } = await loginRes.json()
+    expect(loginRes.status()).toBe(200)
+    const challenge = await loginRes.json()
+    expect(challenge.accessToken).toBeUndefined()
 
-    const res = await request.get('/api/me/profile', { headers: { Authorization: `Bearer ${accessToken}` } })
-    expect(res.status()).toBe(200)
-
-    const profile = await res.json()
-    expect(profile.employeeId).toBe(STAFF.employeeId)
-    expect(profile.role).toBe('STAFF')
+    const res = await request.get('/api/me/profile')
+    expect(res.status()).toBe(401)
   })
 })

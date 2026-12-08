@@ -26,9 +26,4 @@ export class EscalationsController {
     return this.escalationsService.acknowledge(employee, id);
   }
 
-  @Patch(':id/resolve')
-  @Roles('UNIT_HEAD', 'ADMIN')
-  resolve(@CurrentUser() employee: EmployeeContext, @Param('id') id: string) {
-    return this.escalationsService.resolve(employee, id);
-  }
 }

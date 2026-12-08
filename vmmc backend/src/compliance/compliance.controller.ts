@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -7,6 +7,7 @@ import { SupabaseAuthGuard } from '../auth/guards/supabase-auth.guard';
 import type { EmployeeContext } from '../auth/types/role';
 import { ComplianceRecordService } from './compliance-record.service';
 import { TrackerQueryDto } from './dto/tracker-query.dto';
+import { UpdateComplianceStatusDto } from './dto/update-compliance-status.dto';
 
 @ApiTags('compliance')
 @ApiBearerAuth('access-token')
@@ -16,7 +17,7 @@ export class ComplianceController {
   constructor(private readonly complianceRecordService: ComplianceRecordService) {}
 
   @Get('tracker')
-  @Roles('UNIT_HEAD', 'ADMIN')
+  @Roles('UNIT_HEAD', 'ADMIN', 'HR')
   getTracker(@CurrentUser() employee: EmployeeContext, @Query() query: TrackerQueryDto) {
     return this.complianceRecordService.getTracker(employee, query.search, query.department);
   }
@@ -24,5 +25,11 @@ export class ComplianceController {
   @Get('employees/:id/dossier')
   getDossier(@CurrentUser() employee: EmployeeContext, @Param('id') id: string) {
     return this.complianceRecordService.getDossier(employee, id);
+  }
+
+  @Patch('employees/:id/status')
+  @Roles('ADMIN')
+  updateStatus(@CurrentUser() employee: EmployeeContext, @Param('id') id: string, @Body() dto: UpdateComplianceStatusDto) {
+    return this.complianceRecordService.updateStatus(employee, id, dto.status);
   }
 }

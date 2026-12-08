@@ -9,6 +9,7 @@ import { getRole, getPreciseRole } from '@/lib/auth'
 import { api } from '@/lib/api'
 import { SkeletonBlock, SkeletonCard } from '@/components/Skeleton'
 import { formatFullDate, toCsv } from '@/lib/format'
+import { getManilaYear } from '@/lib/manila-date'
 
 interface Escalation {
   id: string
@@ -23,12 +24,12 @@ interface MonthlyPoint { label: string; value: number }
 interface StaffOverview {
   role: 'staff'
   nextDue: { date: string; progressPercent: number; triggerLabel: string } | null
-  department: { name: string; code: string; complianceRate: number; pendingStaffCount: number }
-  urgentActiveActions: number
-  registryCompliance: number
-  reportsVerifiedToday: number
+  department: { name: string; code: string; complianceRate?: number; pendingStaffCount?: number }
+  urgentActiveActions?: number
+  registryCompliance?: number
+  reportsVerifiedToday?: number
   pendingActions: string
-  monthlyTrend: MonthlyPoint[]
+  monthlyTrend?: MonthlyPoint[]
 }
 
 interface AdminOverview {
@@ -203,15 +204,22 @@ function AnimatedRing({ percent, pendingCount }: { percent: number; pendingCount
   const r = 50
   const circ = 2 * Math.PI * r
   const [offset, setOffset] = useState(circ)
-  const [showLabel, setShowLabel] = useState(false)
+  const showLabel = true
   useEffect(() => {
     const t1 = setTimeout(() => setOffset(circ * (1 - percent / 100)), 300)
-    const t2 = setTimeout(() => setShowLabel(true), 1400)
-    return () => { clearTimeout(t1); clearTimeout(t2) }
+    return () => clearTimeout(t1)
   }, [circ, percent])
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1 }}>
+    <div
+      role="progressbar"
+      aria-label="Pending staff"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1 }}
+    >
       <svg width="150" height="150" viewBox="0 0 120 120">
+        <circle cx="60" cy="60" r={r} fill="none" stroke="#e2e8f0" strokeWidth="14" />
         <circle cx="60" cy="60" r={r} fill="none" stroke="#1f3151" strokeWidth="14"
           strokeDasharray={`${circ}`} strokeDashoffset={offset} strokeLinecap="round"
           transform="rotate(-90 60 60)" style={{ transition: 'stroke-dashoffset 1.2s cubic-bezier(0.22,1,0.36,1)' }} />
@@ -287,6 +295,8 @@ export default function Dashboard() {
   const [escalations, setEscalations] = useState<Escalation[]>([])
   const [acknowledging, setAcknowledging] = useState<string | null>(null)
   const [overview, setOverview] = useState<Overview | null>(null)
+  const [overviewError, setOverviewError] = useState('')
+  const [escalationsError, setEscalationsError] = useState('')
 
   useEffect(() => {
     setRole(getRole())
@@ -294,12 +304,24 @@ export default function Dashboard() {
   }, [])
 
   useEffect(() => {
-    api.get<Overview>('/dashboard/overview').then(setOverview).catch(() => {})
+    const refreshOverview = () => {
+      api.get<Overview>('/dashboard/overview').then(setOverview).catch(() => setOverviewError('Could not refresh dashboard. Please try again.'))
+    }
+    refreshOverview()
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') refreshOverview()
+    }
+    window.addEventListener('focus', refreshOverview)
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      window.removeEventListener('focus', refreshOverview)
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
   }, [])
 
   useEffect(() => {
     if (!isUnitHead) return
-    api.get<Escalation[]>('/escalations').then(setEscalations).catch(() => {})
+    api.get<Escalation[]>('/escalations').then(setEscalations).catch(() => setEscalationsError('Could not load escalations. Please try again.'))
   }, [isUnitHead])
 
   const handleAcknowledge = async (id: string) => {
@@ -308,25 +330,31 @@ export default function Dashboard() {
       await api.patch(`/escalations/${id}/acknowledge`)
       setEscalations(prev => prev.map(e => (e.id === id ? { ...e, status: 'ACKNOWLEDGED' } : e)))
     } catch {
-      // best-effort — leave the row as-is so the user can retry
+      setEscalationsError('Could not acknowledge escalation. Please try again.')
     } finally {
       setAcknowledging(null)
     }
   }
 
   if (!overview) {
-    return <DashboardSkeleton />
+    return overviewError
+      ? <div role="alert" style={{ padding: 24, color: '#c53030', fontWeight: 700 }}>{overviewError}</div>
+      : <DashboardSkeleton />
   }
   const adminData = overview.role === 'admin' ? overview : null
   const staffData = overview.role === 'staff' ? overview : null
   const adminMonthly = adminData?.annualClearanceProgress.monthlyBreakdown ?? []
   const adminStats = monthlyStats(adminMonthly)
-  const staffStatCards: StatCardDef[] = [
-    { icon: AlertTriangle, color: '#f56565', bg: '#fff5f5', label: 'URGENT ACTIVE ACTIONS', value: staffData?.urgentActiveActions ?? 0, suffix: ' Cases' },
-    { icon: CheckCircle2, color: '#48bb78', bg: '#f0fff4', label: 'REGISTRY COMPLIANCE', value: staffData?.registryCompliance ?? 0, suffix: ' Completed' },
-    { icon: FileText, color: '#4299e1', bg: '#ebf8ff', label: 'REPORTS VERIFIED TODAY', value: staffData?.reportsVerifiedToday ?? 0, suffix: ' Files' },
-    { icon: RefreshCw, color: '#9f7aea', bg: '#faf5ff', label: 'REGISTRY CYCLE REFRESH', value: null, suffix: 'Annual' },
-  ]
+  const staffStatCards: StatCardDef[] = isUnitHead
+    ? [
+        { icon: AlertTriangle, color: '#f56565', bg: '#fff5f5', label: 'URGENT ACTIVE ACTIONS', value: staffData?.urgentActiveActions ?? 0, suffix: ' Cases' },
+        { icon: CheckCircle2, color: '#48bb78', bg: '#f0fff4', label: 'REGISTRY COMPLIANCE', value: staffData?.registryCompliance ?? 0, suffix: ' Completed' },
+        { icon: FileText, color: '#4299e1', bg: '#ebf8ff', label: 'REPORTS VERIFIED TODAY', value: staffData?.reportsVerifiedToday ?? 0, suffix: ' Files' },
+        { icon: RefreshCw, color: '#9f7aea', bg: '#faf5ff', label: 'REGISTRY CYCLE REFRESH', value: null, suffix: 'Annual' },
+      ]
+    : [
+        { icon: RefreshCw, color: '#9f7aea', bg: '#faf5ff', label: 'REGISTRY CYCLE REFRESH', value: null, suffix: 'Annual' },
+      ]
 
   return (
     <>
@@ -358,7 +386,7 @@ export default function Dashboard() {
                 </div>
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginBottom: 20 }}>
                   <span style={{ fontFamily: 'Poppins,sans-serif', fontSize: 26, fontWeight: 800, color: '#1f3151' }}>{adminData?.annualClearanceProgress.rate ?? 0}%</span>
-                  <span style={{ fontSize: 11, color: '#a0aec0' }}>of FY {new Date().getFullYear()}</span>
+                  <span style={{ fontSize: 11, color: '#a0aec0' }}>of FY {getManilaYear()}</span>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8, height: 120 }}>
@@ -470,7 +498,7 @@ export default function Dashboard() {
               </div>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginBottom: 16 }}>
                 <span style={{ fontFamily: 'Poppins,sans-serif', fontSize: 22, fontWeight: 800, color: '#1f3151' }}>{adminData?.annualClearanceProgress.rate ?? 0}%</span>
-                <span style={{ fontSize: 11, color: '#a0aec0' }}>of FY {new Date().getFullYear()}</span>
+                <span style={{ fontSize: 11, color: '#a0aec0' }}>of FY {getManilaYear()}</span>
               </div>
               <TrendBars data={adminMonthly} />
               <button
@@ -489,7 +517,7 @@ export default function Dashboard() {
                 <h1 style={{ fontFamily: 'Poppins,sans-serif', fontSize: 22, fontWeight: 800, color: '#1f3151', margin: 0 }}>Health Status</h1>
                 <div style={{ fontSize: 11, color: '#a0aec0', fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', marginTop: 2 }}>Compliance Overview</div>
               </div>
-              <span style={{ background: '#e6f9ee', color: '#008d46', borderRadius: 999, padding: '6px 12px', fontSize: 10, fontWeight: 800, textTransform: 'uppercase', whiteSpace: 'nowrap', flexShrink: 0 }}>Annual Cycle: {new Date().getFullYear()}</span>
+              <span style={{ background: '#e6f9ee', color: '#008d46', borderRadius: 999, padding: '6px 12px', fontSize: 10, fontWeight: 800, textTransform: 'uppercase', whiteSpace: 'nowrap', flexShrink: 0 }}>Annual Cycle: {getManilaYear()}</span>
             </motion.div>
 
             <motion.div custom={1} variants={fadeRise} initial="hidden" animate="visible" style={{ background: 'linear-gradient(135deg, #1f3151 0%, #1c4b6e 100%)', borderRadius: 20, padding: 20, color: '#fff', marginBottom: 16 }}>
@@ -560,7 +588,7 @@ export default function Dashboard() {
                 </div>
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginBottom: 24 }}>
                   <span style={{ fontFamily: 'Poppins,sans-serif', fontSize: 32, fontWeight: 800, color: '#1f3151' }}>{adminData?.annualClearanceProgress.rate ?? 0}%</span>
-                  <span style={{ fontSize: 12, color: '#a0aec0' }}>of FY {new Date().getFullYear()}</span>
+                  <span style={{ fontSize: 12, color: '#a0aec0' }}>of FY {getManilaYear()}</span>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, height: 160 }}>
@@ -653,7 +681,7 @@ export default function Dashboard() {
                   <div style={{ fontSize: 12, color: '#cbd5e0' }}>Goal: 95% Occupational Safety Standard</div>
                 </motion.div>
 
-                <motion.div custom={2} variants={fadeRise} initial="hidden" animate="visible"
+                {isUnitHead && <motion.div custom={2} variants={fadeRise} initial="hidden" animate="visible"
                   whileHover={{ y: -3, boxShadow: '0 8px 24px rgba(0,0,0,0.06)' }}
                   className="w-full lg:flex-1"
                   style={{ background: '#fff', borderRadius: 20, border: '1px solid #e2e8f0', padding: '32px', boxShadow: '0 2px 4px rgba(0,0,0,0.02)', display: 'flex', flexDirection: 'column' }}
@@ -664,7 +692,7 @@ export default function Dashboard() {
                   </div>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginBottom: 20 }}>
                     <span style={{ fontFamily: 'Poppins,sans-serif', fontSize: 32, fontWeight: 800, color: '#1f3151', letterSpacing: '-0.02em' }}>{adminData?.annualClearanceProgress.rate ?? 0}%</span>
-                    <span style={{ fontSize: 12, color: '#a0aec0' }}>of FY {new Date().getFullYear()}</span>
+                    <span style={{ fontSize: 12, color: '#a0aec0' }}>of FY {getManilaYear()}</span>
                   </div>
                   <div style={{ flex: 1, display: 'flex', alignItems: 'center' }}>
                     <TrendBars data={adminMonthly} />
@@ -676,7 +704,7 @@ export default function Dashboard() {
                     <span>View Detailed Analytics</span>
                     <span style={{ fontSize: 18 }}>›</span>
                   </motion.button>
-                </motion.div>
+                </motion.div>}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
@@ -711,11 +739,11 @@ export default function Dashboard() {
         <div className="flex flex-col lg:flex-row gap-6" style={{ marginBottom: 24 }}>
           <motion.div custom={1} variants={fadeRise} initial="hidden" animate="visible"
             className="w-full lg:flex-[0_0_64%]"
-            style={{ borderRadius: 20, position: 'relative', overflow: 'hidden', background: 'linear-gradient(45deg, #1f3151 0%, #1f3151 40%, #0c4f38 75%, #00703f 100%)', padding: '32px 36px', color: '#fff', boxShadow: '0 4px 12px rgba(0,0,0,0.05)' }}
+            style={{ borderRadius: 20, position: 'relative', overflow: 'hidden', background: 'linear-gradient(45deg, #1f3151 0%, #1f3151 40%, #0c4f38 75%, #00703f 100%)', padding: '20px 36px', color: '#fff', boxShadow: '0 4px 12px rgba(0,0,0,0.05)' }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
               <span style={{ background: '#111827', borderRadius: 999, padding: '6px 16px', fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase' }}>SURVEILLANCE PERIOD</span>
-              <span style={{ background: '#00b06b', borderRadius: 999, padding: '6px 16px', fontSize: 10, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase' }}>ANNUAL CYCLE: {new Date().getFullYear()}</span>
+              <span style={{ background: '#00b06b', borderRadius: 999, padding: '6px 16px', fontSize: 10, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase' }}>ANNUAL CYCLE: {getManilaYear()}</span>
             </div>
             <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 40, fontWeight: 800, marginBottom: 12, letterSpacing: '-0.02em' }}>{staffData?.nextDue ? formatFullDate(staffData.nextDue.date) : '—'}</div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12, fontWeight: 700, color: '#68d391', marginBottom: 24, letterSpacing: '0.05em' }}>
@@ -723,12 +751,24 @@ export default function Dashboard() {
               NEXT COMPLIANCE DUE: {staffData?.nextDue ? formatFullDate(staffData.nextDue.date).toUpperCase() : 'N/A'}
             </div>
             <div style={{ background: '#192b3d', borderRadius: 12, padding: '16px 20px', marginBottom: 28, display: 'flex', alignItems: 'center', gap: 14 }}>
-              <AlertTriangle size={20} color="#f6ad55" strokeWidth={2.5} style={{ flexShrink: 0 }} />
+              {staffData?.pendingActions?.startsWith('No pending') ? (
+                <CheckCircle2 size={20} color="#68d391" strokeWidth={2.5} style={{ flexShrink: 0 }} />
+              ) : (
+                <AlertTriangle size={20} color="#f6ad55" strokeWidth={2.5} style={{ flexShrink: 0 }} />
+              )}
               <div>
                 <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#a0aec0', marginBottom: 4 }}>PENDING ACTIONS:</div>
                 <div style={{ fontSize: 13, fontWeight: 700, color: '#fff' }}>{staffData?.pendingActions ?? '—'}</div>
               </div>
             </div>
+            {!staffData?.pendingActions?.startsWith('No pending') && (
+              <button
+                onClick={() => router.push('/upload?category=cxr')}
+                style={{ marginTop: -16, marginBottom: 28, width: '100%', minHeight: 44, borderRadius: 10, border: 'none', background: '#f6ad55', color: '#1f3151', fontWeight: 800, cursor: 'pointer' }}
+              >
+                Submit Missing Document
+              </button>
+            )}
             <div style={{ display: 'flex', gap: 40 }}>
               {[{ label: 'Department', value: staffData?.department.name ?? '—' }, { label: 'Department Code', value: staffData?.department.code ?? '—' }].map(item => (
                 <div key={item.label}>
@@ -772,7 +812,10 @@ export default function Dashboard() {
         </div>
 
         {isUnitHead && (
-          <EscalationsCard escalations={escalations} onAcknowledge={handleAcknowledge} acknowledging={acknowledging} />
+          <>
+            {escalationsError && <div role="alert" style={{ marginBottom: 12, color: '#c53030', fontSize: 12, fontWeight: 700 }}>{escalationsError}</div>}
+            <EscalationsCard escalations={escalations} onAcknowledge={handleAcknowledge} acknowledging={acknowledging} />
+          </>
         )}
 
         <motion.div custom={7} variants={fadeRise} initial="hidden" animate="visible"

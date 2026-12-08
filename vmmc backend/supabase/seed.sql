@@ -3,6 +3,8 @@
 -- with canonical VMMC-YY-NNNN IDs and birthdays spread across the year.
 -- Employees are not yet linked to auth.users — that linkage happens in Phase 2
 -- when Supabase Auth accounts are created for login.
+-- DEMO DATA ONLY: fictional departments/accounts for local testing and demos.
+-- Do not use this seed as the source for production department configuration.
 
 with dept as (
   insert into departments (name, code) values

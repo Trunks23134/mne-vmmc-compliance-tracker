@@ -1,4 +1,4 @@
-export type ComplianceState = 'COMPLIANT' | 'PENDING' | 'NON_COMPLIANT' | 'OVERDUE';
+export type ComplianceState = 'COMPLIANT' | 'PENDING' | 'NON_COMPLIANT' | 'OVERDUE' | 'ON_LEAVE';
 export type ClinicalStatus = 'COMPLIANT' | 'CRITICAL' | 'PENDING';
 export type CxrResult = 'CLEARED' | 'INFILTRATE' | 'PENDING' | 'NOT_APPLICABLE';
 export type GeneXpertResult = 'NOT_DETECTED' | 'DETECTED' | 'PENDING' | 'NOT_APPLICABLE';

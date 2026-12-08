@@ -7,7 +7,7 @@ import { EmployeeContext } from '../auth/types/role';
  * their own department, STAFF may only view their own record.
  */
 export function assertRecordAccess(currentUser: EmployeeContext, targetDepartmentId: string, targetEmployeeId: string) {
-  if (currentUser.role === 'ADMIN') return;
+  if (currentUser.role === 'ADMIN' || currentUser.role === 'HR') return;
   if (currentUser.role === 'UNIT_HEAD' && currentUser.departmentId === targetDepartmentId) return;
   if (currentUser.role === 'STAFF' && currentUser.id === targetEmployeeId) return;
   throw new ForbiddenException('You do not have permission to view this record.');

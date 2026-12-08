@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { EmployeeContext } from '../auth/types/role';
+import { fetchAllPages } from '../common/supabase-pagination';
 import { describeUserAgent } from '../common/describe-user-agent';
 import { SupabaseService } from '../supabase/supabase.service';
 
@@ -35,6 +36,8 @@ const ENTITY_LABELS: Record<string, string> = {
   'me-devices': 'Registered Devices',
 };
 
+const RECENT_ACTIVITY_LOG_LIMIT = 4;
+
 function describe(action: string, entityType: string | null): string {
   const label = (entityType && ENTITY_LABELS[entityType]) || 'Record';
   if (action === 'LOGIN') return 'Secure Login Successful';
@@ -51,16 +54,35 @@ export class ActivityService {
   constructor(private readonly supabaseService: SupabaseService) {}
 
   async listActivityLogs(currentUser: EmployeeContext) {
+    const data = await fetchAllPages<AuditLogRow>(async (from, to) =>
+      await this.supabaseService
+        .getClient()
+        .from('audit_logs')
+        .select('action, entity_type, ip_address, user_agent, timestamp')
+        .eq('actor_id', currentUser.id)
+        .order('timestamp', { ascending: false })
+        .range(from, to)
+        .returns<AuditLogRow[]>(),
+    );
+
+    return this.mapActivityLogs(data);
+  }
+
+  async listRecentActivityLogs(currentUser: EmployeeContext) {
     const { data, error } = await this.supabaseService
       .getClient()
       .from('audit_logs')
       .select('action, entity_type, ip_address, user_agent, timestamp')
       .eq('actor_id', currentUser.id)
       .order('timestamp', { ascending: false })
-      .limit(30)
+      .range(0, RECENT_ACTIVITY_LOG_LIMIT - 1)
       .returns<AuditLogRow[]>();
-    if (error) throw error;
 
+    if (error) throw error;
+    return this.mapActivityLogs(data);
+  }
+
+  private mapActivityLogs(data: AuditLogRow[] | null) {
     return (data ?? []).map((row) => ({
       title: describe(row.action, row.entity_type),
       time: row.timestamp,
@@ -69,16 +91,17 @@ export class ActivityService {
   }
 
   async listLoginHistory(currentUser: EmployeeContext) {
-    const { data, error } = await this.supabaseService
-      .getClient()
-      .from('audit_logs')
-      .select('action, entity_type, ip_address, user_agent, timestamp')
-      .eq('actor_id', currentUser.id)
-      .eq('action', 'LOGIN')
-      .order('timestamp', { ascending: false })
-      .limit(20)
-      .returns<AuditLogRow[]>();
-    if (error) throw error;
+    const data = await fetchAllPages<AuditLogRow>(async (from, to) =>
+      await this.supabaseService
+        .getClient()
+        .from('audit_logs')
+        .select('action, entity_type, ip_address, user_agent, timestamp')
+        .eq('actor_id', currentUser.id)
+        .eq('action', 'LOGIN')
+        .order('timestamp', { ascending: false })
+        .range(from, to)
+        .returns<AuditLogRow[]>(),
+    );
 
     return (data ?? []).map((row, index) => ({
       device: describeUserAgent(row.user_agent),

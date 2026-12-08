@@ -7,6 +7,6 @@ import { NotificationDispatcherService } from './notification-dispatcher.service
 @Module({
   imports: [EscalationsModule],
   providers: [NotificationDispatcherService, SmsChannel, EmailChannel],
-  exports: [NotificationDispatcherService],
+  exports: [NotificationDispatcherService, EmailChannel],
 })
 export class NotificationsModule {}

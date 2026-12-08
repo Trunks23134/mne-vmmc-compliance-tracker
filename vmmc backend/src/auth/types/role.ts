@@ -1,4 +1,4 @@
-export type Role = 'STAFF' | 'UNIT_HEAD' | 'ADMIN';
+export type Role = 'STAFF' | 'UNIT_HEAD' | 'ADMIN' | 'HR';
 
 export interface EmployeeContext {
   id: string;
